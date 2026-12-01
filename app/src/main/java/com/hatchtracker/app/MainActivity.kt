@@ -1,0 +1,231 @@
+package com.hatchtracker.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import java.util.UUID
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val store = LocalStore(this)
+        setContent {
+            var p by remember { mutableStateOf(store.read()) }
+            var error by remember { mutableStateOf<String?>(null) }
+            fun save(value: Preferences) {
+                try { store.save(value); p = value }
+                catch (e: Exception) { error = e.localizedMessage ?: "Storage error" }
+            }
+            val dark = when(p.appearance) {
+                Appearance.DARK -> true
+                Appearance.LIGHT -> false
+                Appearance.SYSTEM -> isSystemInDarkTheme()
+            }
+            SideEffect {
+                val style = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            val colors = if (dark) darkColorScheme(
+                primary = Color(0xFF10C58B), onPrimary = Color(0xFF06251C),
+                background = Color(0xFF101418), surface = Color(0xFF1A2128),
+                onBackground = Color(0xFFF1F5F9), onSurface = Color(0xFFF1F5F9),
+                onSurfaceVariant = Color(0xFFAAB5BF), outline = Color(0xFF63717D)
+            ) else lightColorScheme(
+                primary = Color(0xFF006B50), onPrimary = Color.White,
+                background = Color(0xFFF7F8FA), surface = Color.White,
+                onBackground = Color(0xFF102B3B), onSurface = Color(0xFF102B3B),
+                onSurfaceVariant = Color(0xFF4B5B65), outline = Color(0xFF788691)
+            )
+            CompositionLocalProvider(LocalLayoutDirection provides if (p.arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                MaterialTheme(colorScheme = colors) {
+                    Surface(Modifier.fillMaxSize(), color = colors.background) {
+                        FoundationScreen(p, ::save, store, { error = it })
+                        error?.let { message ->
+                            AlertDialog(onDismissRequest={error=null}, title={Text(if(p.arabic) "تعذر الحفظ" else "Could not save")},
+                                text={Text(message)}, confirmButton={TextButton(onClick={error=null}) {Text(if(p.arabic) "حسنًا" else "OK")}})
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable private fun FoundationScreen(p: Preferences, save: (Preferences)->Unit, store: LocalStore, error:(String)->Unit) {
+        fun tr(ar: String,en: String) = if(p.arabic) ar else en
+        var page by remember { mutableStateOf("home") }
+        var directory by remember { mutableStateOf<DirectoryKind?>(null) }
+        var pending by remember { mutableStateOf<StorageKind?>(null) }
+        val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            val kind = pending
+            pending = null
+            if (uri != null && kind != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    val access = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission && it.isWritePermission }
+                    check(access) { tr("لم يتم منح صلاحية القراءة والكتابة","Read/write permission not granted") }
+                    save(p.withStorage(kind, StorageChoice(StorageTarget.DRIVE, uri.toString())))
+                } catch (e: Exception) { error(e.localizedMessage ?: tr("تعذر اختيار المجلد","Folder selection failed")) }
+            }
+        }
+        fun choose(kind:StorageKind) { pending=kind; picker.launch(null) }
+        BackHandler(enabled = directory != null || page != "home" || (!p.completed && p.step>0)) {
+            if(directory!=null) directory=null else if(page!="home") page="home" else save(p.copy(step=p.step-1))
+        }
+        Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            val kind=directory
+            if(kind!=null) {
+                TextButton(onClick={directory=null}) { Text(tr("رجوع","Back")) }
+                DirectoryScreen(kind,p.arabic,store,error)
+            } else if(!p.completed) {
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                    Text("${p.step+1} / 6")
+                    TextButton(onClick={save(p.copy(completed=true))}) {Text(tr("تخطي الإعداد","Skip setup"))}
+                }
+                when(p.step) {
+                    0 -> { Heading("HatchTracker"); Text(tr("مرحبًا بك في إدارة ومتابعة عمليات التفريخ","Welcome to hatchery management and tracking")) }
+                    1 -> { Heading(tr("اختر لغتك","Choose your language"))
+                        Option("العربية",p.arabic){save(p.copy(arabic=true))}
+                        Option("English",!p.arabic){save(p.copy(arabic=false))} }
+                    2 -> { Heading(tr("اختر المظهر","Choose appearance")); AppearanceOptions(p,save) }
+                    3 -> { Heading(tr("تفضيلات التخزين","Storage preferences")); StorageOptions(p,save,::choose) }
+                    4 -> { Heading(tr("جهّز بيئة عملك","Set up your workspace"))
+                        Text(tr("يمكنك إعداد بياناتك الآن أو لاحقًا","Set up your data now or later"))
+                        DirectoryLinks(p.arabic){directory=it} }
+                    5 -> { Heading(tr("أنت جاهز!","You're ready!")); Text(tr("ابدأ العمل الآن","Start using HatchTracker")) }
+                }
+                Button(onClick={save(p.advance())},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)) {
+                    Text(when(p.step){0->tr("ابدأ الآن","Get started");5->tr("الدخول إلى التطبيق","Open application");else->tr("التالي","Next")})
+                }
+                if(p.step>0) TextButton(onClick={save(p.copy(step=p.step-1))}){Text(tr("السابق","Previous"))}
+                if(p.step in 1..4) TextButton(onClick={save(p.advance())}){Text(tr("تخطي هذه الخطوة","Skip this step"))}
+            } else {
+                when(page) {
+                    "settings" -> {
+                        Heading(tr("الإعدادات","Settings"))
+                        Option("العربية",p.arabic){save(p.copy(arabic=true))}
+                        Option("English",!p.arabic){save(p.copy(arabic=false))}
+                        AppearanceOptions(p,save)
+                        StorageOptions(p,save,::choose)
+                        LinkRow(tr("التحقق من التحديثات","Check for updates")){page="updates"}
+                        LinkRow(tr("عن التطبيق","About")){page="about"}
+                        LinkRow(tr("إعادة الجولة التعريفية","Show introduction again")){save(p.copy(completed=false,step=0));page="home"}
+                        TextButton(onClick={page="home"}){Text(tr("رجوع","Back"))}
+                    }
+                    "about" -> {
+                        Heading("HatchTracker")
+                        Text("Version ${BuildConfig.VERSION_NAME}")
+                        Text(tr("إدارة ومتابعة عمليات التفريخ وتنظيم البيانات والسجلات.","Hatchery management and tracking."))
+                        HorizontalDivider()
+                        Text("Developed by K.A")
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    "updates" -> {
+                        Heading(tr("التحقق من التحديثات","Check for updates"))
+                        Text(tr("الإصدار الحالي","Installed version")+": "+BuildConfig.VERSION_NAME)
+                        Text(tr("اتصال AppCore غير مفعّل في نسخة التأسيس. لم يتم التحقق من تحديثات.","AppCore is not enabled in the foundation build. No update check was performed."))
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    else -> {
+                        Heading("HatchTracker")
+                        Text(tr("إدارة بيانات العمل","Workspace directories"))
+                        DirectoryLinks(p.arabic){directory=it}
+                        LinkRow(tr("الإعدادات","Settings")){page="settings"}
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun Heading(value:String) { Text(value,style=MaterialTheme.typography.headlineMedium) }
+@Composable private fun LinkRow(value:String, action:()->Unit) {
+    OutlinedButton(onClick=action,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)){
+        Text(value,modifier=Modifier.weight(1f));Text("›")
+    }
+}
+@Composable private fun Option(value:String, selected:Boolean, action:()->Unit) {
+    OutlinedButton(onClick=action,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)){
+        Text(value,modifier=Modifier.weight(1f)); RadioButton(selected=selected,onClick=null)
+    }
+}
+@Composable private fun AppearanceOptions(p:Preferences,save:(Preferences)->Unit) {
+    val labels=if(p.arabic) listOf("اتباع إعدادات الجهاز","فاتح","داكن") else listOf("System","Light","Dark")
+    Appearance.entries.forEachIndexed { i,a -> Option(labels[i],p.appearance==a){save(p.copy(appearance=a))} }
+}
+@Composable private fun StorageOptions(p:Preferences,save:(Preferences)->Unit,choose:(StorageKind)->Unit) {
+    fun tr(a:String,b:String)=if(p.arabic)a else b
+    StorageKind.entries.forEach { kind ->
+        val s=if(kind==StorageKind.EXCEL)p.excel else p.attachments
+        OutlinedCard(shape=RoundedCornerShape(14.dp)) {
+            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                Text(if(kind==StorageKind.EXCEL)tr("ملفات Excel","Excel files") else tr("الصور والمرفقات","Photos and attachments"))
+                Option(tr("محلي","Local"),s.target==StorageTarget.LOCAL){save(p.withStorage(kind,StorageChoice()))}
+                Option(tr("مجلد Google Drive / مزود الملفات","Google Drive / document provider"),s.target==StorageTarget.DRIVE){choose(kind)}
+                if(s.target==StorageTarget.DRIVE) Text(tr("تم حفظ اختيار المجلد؛ المزامنة السحابية غير مؤكدة.","Folder selected; cloud sync is not confirmed."),style=MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+private fun directoryLabel(kind:DirectoryKind,arabic:Boolean)=when(kind){
+    DirectoryKind.CLIENTS->if(arabic)"إدارة العملاء" else "Clients"
+    DirectoryKind.MEDICINES->if(arabic)"إدارة الأدوية" else "Medicines"
+    DirectoryKind.VACCINES->if(arabic)"إدارة التحصينات" else "Vaccinations"
+}
+@Composable private fun DirectoryLinks(arabic:Boolean,open:(DirectoryKind)->Unit){
+    DirectoryKind.entries.forEach { kind->LinkRow(directoryLabel(kind,arabic)){open(kind)} }
+}
+@Composable private fun DirectoryScreen(kind:DirectoryKind,arabic:Boolean,store:LocalStore,error:(String)->Unit){
+    fun tr(a:String,b:String)=if(arabic)a else b
+    val loaded=remember(kind){runCatching{store.entries(kind)}}
+    var items by remember(kind){mutableStateOf(loaded.getOrDefault(emptyList()))}
+    var input by remember(kind){mutableStateOf("")}
+    var editing by remember(kind){mutableStateOf<String?>(null)}
+    var deleting by remember(kind){mutableStateOf<DirectoryEntry?>(null)}
+    fun persist(next:List<DirectoryEntry>){
+        try {store.saveEntries(kind,next);items=next;input="";editing=null}
+        catch(e:Exception){error(e.localizedMessage ?: "Write failed")}
+    }
+    Heading(directoryLabel(kind,arabic))
+    if(loaded.isFailure){Text(tr("تعذر قراءة السجل؛ الكتابة معطلة لحماية البيانات.","Read failed; editing disabled to protect data."));return}
+    OutlinedTextField(value=input,onValueChange={input=it},label={Text(tr("الاسم","Name"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+    Button(enabled=input.isNotBlank(),onClick={
+        val id=editing
+        val name=input.trim()
+        if(name.isNotEmpty()) persist(if(id==null)items+DirectoryEntry(UUID.randomUUID().toString(),name) else items.map{if(it.id==id)it.copy(name=name) else it})
+    },modifier=Modifier.fillMaxWidth()){Text(if(editing==null)tr("إضافة","Add") else tr("حفظ","Save"))}
+    if(editing!=null)TextButton(onClick={editing=null;input=""}){Text(tr("إلغاء","Cancel"))}
+    items.forEach { item->
+        OutlinedCard(Modifier.fillMaxWidth()){
+            Column(Modifier.padding(12.dp)){
+                Text(item.name)
+                Row {TextButton(onClick={editing=item.id;input=item.name}){Text(tr("تعديل","Edit"))}
+                    TextButton(onClick={deleting=item}){Text(tr("حذف","Delete"))}}
+            }
+        }
+    }
+    deleting?.let{item->AlertDialog(onDismissRequest={deleting=null},title={Text(tr("حذف السجل؟","Delete entry?"))},text={Text(item.name)},
+        confirmButton={TextButton(onClick={persist(items.filterNot{it.id==item.id});deleting=null}){Text(tr("حذف","Delete"))}},
+        dismissButton={TextButton(onClick={deleting=null}){Text(tr("إلغاء","Cancel"))}})}
+}
