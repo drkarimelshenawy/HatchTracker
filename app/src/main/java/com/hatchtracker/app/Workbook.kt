@@ -24,10 +24,10 @@ object Workbook {
         is Int,is Long->"<c r=\"$ref\" s=\"$style\"><v>$v</v></c>"
         else->"<c r=\"$ref\" s=\"$style\" t=\"inlineStr\"><is><t xml:space=\"preserve\">${esc(v.toString())}</t></is></c>"
     }
-    private fun sheet(s:Sheet):String{
+    private fun sheet(s:Sheet,report:Boolean=false):String{
         val width=s.rows.maxOfOrNull{it.size}?:1
         require(width<=16384 && s.rows.size<1048576)
-        val body=s.rows.mapIndexed{i,row->val n=i+1;"<row r=\"$n\">"+row.mapIndexed{j,v->cell(col(j)+n,v,if(i==0)1 else 0)}.joinToString("")+"</row>"}.joinToString("")
+        val body=s.rows.mapIndexed{i,row->val n=i+1;"<row r=\"$n\">"+row.mapIndexed{j,v->cell(col(j)+n,v,if(i==0)1 else if(report&&i%2==0)2 else if(report)3 else 0)}.joinToString("")+"</row>"}.joinToString("")
         val total=if(s.totalColumns.isNotEmpty()&&s.rows.size>1){val n=s.rows.size+1
             "<row r=\"$n\">"+cell("A"+n,"TOTAL",1)+s.totalColumns.sorted().joinToString(""){j->val c=col(j);"<c r=\"$c$n\" s=\"1\"><f>SUM($c"+"2:$c"+s.rows.size+")</f></c>"}+"</row>"
         }else ""
@@ -48,7 +48,7 @@ object Workbook {
         val sheets=if(report){
             val reportRecords=records.map{row->row.take(5+ordered.size)+(if(options.notes) listOf(row[5+ordered.size]) else emptyList())}
             val customerSummary=listOf(listOf("Customer","Birds","Hatches","Work days"))+rows.groupBy{it.customerId}.map{(id,group)->val t=w.summarize(group);listOf(names[id],t.birds,t.hatches,t.days)}
-            val cover=listOf(listOf("HatchTracker — Vaccination report","Value"),listOf("Period",period))+
+            val cover=listOf(listOf("HatchTracker — Vaccination report","Value"),listOf("Period",period),listOf("Generated",java.time.LocalDate.now().toString()))+
                 (if(options.identity)listOf(listOf("Company",w.profile.company),listOf("Engineer",w.profile.engineer),listOf("Job",w.profile.job)) else emptyList())
             val refs=listOf(listOf("Record ID","Day","Hatch","Attachment","Relative Path"))+w.attachments.filter{a->rows.any{it.id==a.recordId}}.map{a->val r=rows.first{it.id==a.recordId};listOf(a.recordId,r.day.toString(),r.number,a.name,a.relativePath)}
             listOf(Sheet("Report",cover),Sheet("Summary",summary),Sheet("Customer totals",customerSummary))+
@@ -67,9 +67,11 @@ object Workbook {
             add("xl/workbook.xml","<workbook xmlns=\"$NS\" xmlns:r=\"$R\"><sheets>$namesXml</sheets><calcPr fullCalcOnLoad=\"1\"/></workbook>")
             val rels=sheets.indices.joinToString(""){i->"<Relationship Id=\"rId${i+1}\" Type=\"$R/worksheet\" Target=\"worksheets/sheet${i+1}.xml\"/>"}
             add("xl/_rels/workbook.xml.rels","<Relationships xmlns=\"$PKG\">$rels<Relationship Id=\"rId${sheets.size+1}\" Type=\"$R/styles\" Target=\"styles.xml\"/></Relationships>")
-            add("xl/styles.xml","<styleSheet xmlns=\"$NS\"><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><color rgb=\"FFFFFFFF\"/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF102B3B\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyAlignment=\"1\"><alignment wrapText=\"1\"/></xf></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>")
+            val styleXml="<styleSheet xmlns=\"$NS\"><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><color rgb=\"FFFFFFFF\"/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF102B3B\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyAlignment=\"1\"><alignment wrapText=\"1\"/></xf></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
+            val reportStyle=if(report)styleXml.replace("<fills count=\"3\">","<fills count=\"4\">").replace("</fills>","<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFF0F6F4\"/><bgColor indexed=\"64\"/></patternFill></fill></fills>").replace("<cellXfs count=\"2\">","<cellXfs count=\"4\">").replace("</cellXfs>","<xf numFmtId=\"0\" fontId=\"0\" fillId=\"3\" borderId=\"0\" xfId=\"0\" applyFill=\"1\" applyAlignment=\"1\"><alignment wrapText=\"1\" vertical=\"top\"/></xf><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyAlignment=\"1\"><alignment wrapText=\"1\" vertical=\"top\"/></xf></cellXfs>") else styleXml
+            add("xl/styles.xml",reportStyle)
             sheets.forEachIndexed{i,s->
-                val xml=sheet(s)
+                val xml=sheet(s,report)
                 add("xl/worksheets/sheet${i+1}.xml",if(i==0&&reportLogo!=null)xml.replace("</worksheet>","<drawing xmlns:r=\"$R\" r:id=\"rId1\"/></worksheet>") else xml)
             }
             if(reportLogo!=null){
