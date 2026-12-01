@@ -1,6 +1,5 @@
 package com.hatchtracker.app
 
-import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -62,7 +61,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     if(value==null){Text(if(loadError)tr("تعذر قراءة البيانات؛ لم يتم تعديلها.","Could not read data; no changes made.") else tr("جارٍ القراءة","Loading"));return}
     var exportBytes by remember{mutableStateOf<ByteArray?>(null)}
     var exportMessage by remember{mutableStateOf("")}
-    var options by remember{mutableStateOf(ReportOptions())}
+    var options by remember{mutableStateOf(ReportPreferences.read(context))}
     var pdfBytes by remember{mutableStateOf<ByteArray?>(null)}
     val pdfPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
         val bytes=pdfBytes;pdfBytes=null
@@ -299,12 +298,17 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     TextButton(enabled=!busy,onClick=cancel){Text(tr("إلغاء","Cancel"))}
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun DateField(label:String,value:String,change:(String)->Unit){
-    val ctx=LocalContext.current
-    OutlinedButton(onClick={
+    var open by remember{mutableStateOf(false)}
+    OutlinedButton(onClick={open=true},modifier=Modifier.fillMaxWidth()){Text(label+": "+value)}
+    if(open){
         val d=runCatching{LocalDate.parse(value)}.getOrDefault(LocalDate.now())
-        DatePickerDialog(ctx,{_,y,m,day->change(LocalDate.of(y,m+1,day).toString())},d.year,d.monthValue-1,d.dayOfMonth).show()
-    },modifier=Modifier.fillMaxWidth()){Text(label+": "+value)}
+        val state=rememberDatePickerState(initialSelectedDateMillis=d.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli())
+        DatePickerDialog(onDismissRequest={open=false},confirmButton={TextButton(enabled=state.selectedDateMillis!=null,onClick={
+            state.selectedDateMillis?.let{change(java.time.Instant.ofEpochMilli(it).atOffset(java.time.ZoneOffset.UTC).toLocalDate().toString())};open=false
+        }){Text("OK")}},dismissButton={TextButton(onClick={open=false}){Text("×")}}){DatePicker(state=state)}
+    }
 }
 @Composable private fun QuickAdd(label:String,kind:CatalogKind,busy:Boolean,ar:Boolean,add:(CatalogItem,(String)->Unit)->Unit,selected:(String)->Unit){
     var open by remember{mutableStateOf(false)}

@@ -56,6 +56,7 @@ class SyncWorker(context:Context,params:WorkerParameters):Worker(context,params)
             // When local storage is selected, never write to a previously bound external document.
             workbook.materialize(snapshot)
             if(prefs.excel.target==StorageTarget.DRIVE){
+                if(workbook.bound()==null){try{if(LocalStore(ctx).read().excel==prefs.excel)workbook.bindSelectedTree(snapshot,prefs.excel) else pending=true}catch(e:Exception){pending=true}}
                 if(workbook.bound()==null||!workbook.matchesSelection(prefs.excel))pending=true
                 else {
                     // Reject stale destination selection: external binding needs explicit user confirmation.

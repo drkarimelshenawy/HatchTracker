@@ -17,6 +17,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -78,11 +80,11 @@ class MainActivity : ComponentActivity() {
 
     @Composable private fun FoundationScreen(p: Preferences, save: (Preferences)->Unit, store: LocalStore, error:(String)->Unit) {
         fun tr(ar: String,en: String) = if(p.arabic) ar else en
-        var page by remember { mutableStateOf("home") }
-        var directory by remember { mutableStateOf<CatalogKind?>(null) }
-        var workingPage by remember { mutableStateOf("home") }
+        var page by rememberSaveable { mutableStateOf("home") }
+        var directory by rememberSaveable { mutableStateOf<CatalogKind?>(null) }
+        var workingPage by rememberSaveable { mutableStateOf("home") }
         val workspaceStore=remember{WorkspaceStore(this)}
-        var pending by remember { mutableStateOf<StorageKind?>(null) }
+        var pending by rememberSaveable { mutableStateOf<StorageKind?>(null) }
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             val kind = pending
             pending = null
@@ -96,8 +98,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         fun choose(kind:StorageKind) { pending=kind; picker.launch(null) }
-        BackHandler(enabled = directory != null || page != "home" || (!p.completed && p.step>0)) {
-            if(directory!=null) directory=null else if(page!="home") page="home" else save(p.copy(step=p.step-1))
+        BackHandler(enabled = directory != null || page != "home" || (p.completed&&workingPage!="home") || (!p.completed && p.step>0)) {
+            if(directory!=null) directory=null else if(page!="home") page=if(page in listOf("profile","about","updates","storage","personalization","notifications"))"settings" else "home" else if(p.completed)workingPage="home" else save(p.copy(step=p.step-1))
         }
         var editingWorkspace by remember { mutableStateOf(false) }
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
@@ -134,20 +136,40 @@ class MainActivity : ComponentActivity() {
                 when(page) {
                     "settings" -> {
                         Heading(tr("الإعدادات","Settings"))
-                        Option("العربية",p.arabic){save(p.copy(arabic=true))}
-                        Option("English",!p.arabic){save(p.copy(arabic=false))}
-                        AppearanceOptions(p,save)
-                        CatalogLinks(p.arabic){directory=it}
-                        StorageOptions(p,save,::choose)
-                        WorkbookSettings(workspaceStore,p.arabic)
-                        RecoveryPanel(workspaceStore,p.arabic)
-                        BackupPanel(workspaceStore,p.arabic)
+                        Text(tr("الهوية المهنية","Professional identity"),style=MaterialTheme.typography.titleMedium)
                         LinkRow(tr("الملف التعريفي المهني","Professional profile")){page="profile"}
-                        AppCoreNotificationSettings(p.arabic)
+                        Text(tr("الإدارة","Management"),style=MaterialTheme.typography.titleMedium)
+                        CatalogLinks(p.arabic){directory=it}
+                        Text(tr("التفضيلات","Preferences"),style=MaterialTheme.typography.titleMedium)
+                        LinkRow(tr("البيانات والتخزين","Data & storage")){page="storage"}
+                        LinkRow(tr("اللغة والمظهر والتقارير","Language, appearance & reports")){page="personalization"}
+                        Text(tr("التطبيق","Application"),style=MaterialTheme.typography.titleMedium)
+                        LinkRow(tr("الإشعارات","Notifications")){page="notifications"}
                         LinkRow(tr("التحقق من التحديثات","Check for updates")){page="updates"}
                         LinkRow(tr("عن التطبيق","About")){page="about"}
                         LinkRow(tr("إعادة الجولة التعريفية","Show introduction again")){save(p.copy(completed=false,step=0));page="home"}
                         TextButton(onClick={page="home"}){Text(tr("رجوع","Back"))}
+                    }
+                    "storage" -> {
+                        Heading(tr("البيانات والتخزين","Data & storage"))
+                        StorageOptions(p,save,::choose)
+                        WorkbookSettings(workspaceStore,p.arabic)
+                        RecoveryPanel(workspaceStore,p.arabic)
+                        BackupPanel(workspaceStore,p.arabic)
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    "personalization" -> {
+                        Heading(tr("التخصيص","Personalization"))
+                        Option("العربية",p.arabic){save(p.copy(arabic=true))}
+                        Option("English",!p.arabic){save(p.copy(arabic=false))}
+                        AppearanceOptions(p,save)
+                        ReportPreferencesPanel(p.arabic)
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    "notifications" -> {
+                        Heading(tr("الإشعارات","Notifications"))
+                        AppCoreNotificationSettings(p.arabic)
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     "profile" -> {
                         ProfilePanel(workspaceStore,p.arabic,error)
@@ -172,8 +194,7 @@ class MainActivity : ComponentActivity() {
                     else -> {
                         MaintenanceBanner(p.arabic)
                         BulletinBanner(p.arabic)
-                        BrandLogo()
-                        Heading("HatchTracker")
+                        if(workingPage=="home"&&!editingWorkspace){BrandLogo();Heading("HatchTracker")}
                         WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error,{editingWorkspace=it})
 
                     }
@@ -184,7 +205,7 @@ class MainActivity : ComponentActivity() {
         if(p.completed&&directory==null&&page=="home"&&!editingWorkspace){
             NavigationBar {
                 listOf("home" to tr("الرئيسية","Home"),"records" to tr("السجلات","Records"),"reports" to tr("التقارير","Reports"),"settings" to tr("الإعدادات","Settings")).forEach{(key,label)->
-                    NavigationBarItem(selected=workingPage==key,onClick={if(key=="settings")page="settings" else workingPage=key},icon={Text(when(key){"home"->"⌂";"records"->"▤";"reports"->"▥";else->"⚙"})},label={Text(label,maxLines=1)})
+                    NavigationBarItem(selected=workingPage==key,onClick={if(key=="settings")page="settings" else workingPage=key},icon={Icon(painterResource(when(key){"home"->R.drawable.nav_home;"records"->R.drawable.nav_records;"reports"->R.drawable.nav_reports;else->R.drawable.nav_settings}),contentDescription=null,modifier=Modifier.size(24.dp))},label={Text(label,maxLines=1)})
                 }
             }
         }
