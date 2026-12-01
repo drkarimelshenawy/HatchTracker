@@ -67,6 +67,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
     LaunchedEffect(store){try{w=withContext(Dispatchers.IO){store.read()}}catch(e:Exception){loadError=true;error(e.localizedMessage?:"Read failed")}}
+    LaunchedEffect(store,isEditing){if(!isEditing)while(true){kotlinx.coroutines.delay(2500);try{w=withContext(Dispatchers.IO){store.read()}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){}}}
     fun persist(value:Workspace,after:()->Unit={}){
         if(busy)return
         val expected=w?:return

@@ -10,6 +10,8 @@ internal object SmartStoragePrefs {
     private fun p(c:Context)=c.getSharedPreferences("smart-storage-v1",Context.MODE_PRIVATE)
     fun localAuto(c:Context)=p(c).getBoolean("localAuto",false)
     fun driveUid(c:Context)=p(c).getString("driveUid","").orEmpty()
+    fun discoveryAllowed(c:Context)=p(c).getBoolean("discover",true)
+    fun allowDiscovery(c:Context){p(c).edit().putBoolean("discover",true).apply()}
     fun driveLinked(c:Context)=GoogleAccountSession.current(c)?.uid?.let{it==driveUid(c)}==true
     fun driveAuto(c:Context)=driveLinked(c)&&p(c).getBoolean("driveAuto",false)
     fun sync(c:Context)=driveLinked(c)&&p(c).getBoolean("sync",false)
@@ -19,7 +21,7 @@ internal object SmartStoragePrefs {
         if(driveUid(c)!=uid)check(p(c).edit().putString("driveUid",uid).putBoolean("driveAuto",false).putBoolean("sync",false).remove("drivePath").remove("driveBackupTime").remove("syncTime").putString("driveState","").commit())
         SmartStorageWorker.install(c)
     }
-    fun unlink(c:Context){check(p(c).edit().remove("driveUid").putBoolean("driveAuto",false).putBoolean("sync",false).remove("drivePath").remove("driveBackupTime").remove("syncTime").putString("driveState","").commit());SmartStorageWorker.install(c)}
+    fun unlink(c:Context){check(p(c).edit().remove("driveUid").putBoolean("discover",false).putBoolean("driveAuto",false).putBoolean("sync",false).remove("drivePath").remove("driveBackupTime").remove("syncTime").putString("driveState","").commit());SmartStorageWorker.install(c)}
     fun enableDriveBackup(c:Context,on:Boolean){check(!on||driveLinked(c));check(p(c).edit().putBoolean("driveAuto",on).commit());SmartStorageWorker.install(c)}
     fun enableSync(c:Context,on:Boolean){check(!on||driveLinked(c));check(p(c).edit().putBoolean("sync",on).commit());SmartStorageWorker.install(c)}
     fun setInterval(c:Context,minutes:Int){require(minutes in listOf(15,30,60,360));check(p(c).edit().putInt("interval",minutes).commit());SmartStorageWorker.install(c)}
@@ -28,6 +30,8 @@ internal object SmartStoragePrefs {
     fun localTime(c:Context)=p(c).getLong("localTime",0)
     fun driveTime(c:Context)=p(c).getLong("driveBackupTime",0)
     fun syncTime(c:Context)=p(c).getLong("syncTime",0)
+    fun syncStatus(c:Context)=p(c).getString("syncState","").orEmpty()
+    fun syncStatus(c:Context,state:String){p(c).edit().putString("syncState",state).apply()}
     fun status(c:Context,cloud:Boolean)=p(c).getString(if(cloud)"driveState" else "localState","").orEmpty()
     fun status(c:Context,cloud:Boolean,state:String){p(c).edit().putString(if(cloud)"driveState" else "localState",state).apply()}
     private fun key(c:Context,cloud:Boolean)=if(cloud)"drive:"+driveUid(c) else "local"
@@ -51,7 +55,7 @@ internal object SmartStoragePrefs {
     fun synced(c:Context,uid:String,entry:SmartBackupEntry){
         check(GoogleAccountSession.current(c)?.uid==uid&&driveUid(c)==uid)
         check(p(c).edit().putString("baseRev:"+uid,requireNotNull(entry.revision)).putString("baseHash:"+uid,requireNotNull(entry.hash))
-            .putString("drivePath",entry.path.substringBeforeLast("/Data")).putLong("syncTime",System.currentTimeMillis()).putString("driveState","verified").commit())
+            .putString("drivePath",entry.path.substringBeforeLast("/Data")).putLong("syncTime",System.currentTimeMillis()).putString("syncState","verified").commit())
     }
 }
 
@@ -79,10 +83,20 @@ internal object SmartStorageCoordinator {
         val key=BackupPasswordVault.get(c)
         if(entry.cloud){account(c);DriveSmartStorage.open(c).inspect(entry,key)} else LocalSmartStorage(c).inspect(entry,key)
     }
-    fun restore(c:Context,entry:SmartBackupEntry,preview:BackupArchive.Preview)=synchronized(lock){
+    fun restore(c:Context,entry:SmartBackupEntry,preview:BackupArchive.Preview,replaceExisting:Boolean=false)=synchronized(lock){
         val uid=if(entry.cloud)account(c).uid else null
-        if(entry.cloud&&entry.hash!=null)check(SmartArchives.hash(preview.workspace)==entry.hash)
-        BackupArchive(c).restore(preview,WorkspaceStore(c))
+        if(entry.cloud){check(entry.ownerUid==uid);entry.hash?.let{check(SmartArchives.hash(preview.workspace)==it)}}
+        val store=WorkspaceStore(c);val current=store.read()
+        if(current.pristine())BackupArchive(c).restore(preview,store)
+        else{
+            check(replaceExisting&&!legacyActive(c)){"Existing workspace retained"}
+            preserve(c,current,password(c))
+            BackupArchive(c).stageMedia(preview)
+            if(uid!=null)check(account(c).uid==uid)
+            store.replace(current,preview.workspace,false)
+            SyncWorker.enqueue(c)
+        }
+        SmartStoragePrefs.enableSync(c,false)
         if(uid!=null&&entry.revision!=null&&entry.hash!=null)SmartStoragePrefs.synced(c,uid,entry)
     }
     private fun preserve(c:Context,w:Workspace,key:String){
@@ -128,7 +142,7 @@ internal object SmartStorageCoordinator {
         val remoteHash=requireNotNull(head.entry.hash)
         val remoteRev=requireNotNull(head.entry.revision)
         if(localHash==remoteHash){
-            if(base?.revision!=remoteRev||base.hash!=remoteHash){val checked=drive.inspect(head.entry,key);checked.close()}
+            if(base==null||base.revision!=remoteRev||base.hash!=remoteHash){val checked=drive.inspect(head.entry,key);checked.close()}
             stillLinked();SmartStoragePrefs.synced(c,a.uid,head.entry)
             return@synchronized true
         }
@@ -195,7 +209,7 @@ class SmartStorageWorker(context:Context,parameters:WorkerParameters):Worker(con
             catch(e:Exception){SmartStoragePrefs.status(c,cloud,"pending");retry=true}
         }
         if(SmartStoragePrefs.localAuto(c))attempt(false){SmartStorageCoordinator.backup(c,false,true)}
-        if(SmartStoragePrefs.sync(c))attempt(true){SmartStorageCoordinator.sync(c)}
+        if(SmartStoragePrefs.sync(c))try{SmartStorageCoordinator.sync(c)}catch(_:DriveConsentRequired){SmartStoragePrefs.syncStatus(c,"permission")}catch(_:SmartStorageConflict){SmartStoragePrefs.syncStatus(c,"conflict")}catch(_:Exception){SmartStoragePrefs.syncStatus(c,"pending");retry=true}
         // Independent cloud backup is still safe even when synchronization detects a conflict.
         if(SmartStoragePrefs.driveAuto(c))attempt(true){SmartStorageCoordinator.backup(c,true,true)}
         return if(retry)Result.retry() else Result.success()

@@ -60,14 +60,17 @@ internal class LocalSmartStorage(private val c:Context) {
         }?:throw IOException("Local folder listing unavailable")
         return out
     }
-    fun list():List<SmartBackupEntry> = folders().flatMap{f->
+    private fun recoveryDirectory()=File(c.filesDir,"sync-recovery")
+    private fun privateEntries()=recoveryDirectory().listFiles()?.filter{it.isFile&&it.name.matches(Regex("[a-f0-9]{64}\\.htb"))}?.map{SmartBackupEntry("private:"+it.name,it.name,it.lastModified(),"HatchTracker / Recovery",false)}.orEmpty()
+    fun list():List<SmartBackupEntry> = (folders().flatMap{f->
         val j=SafJournal(c,f.tree)
         val backup=j.child(f.uri,"Backups",Document.MIME_TYPE_DIR,false)
         entries(f,f.uri,f.path)+(backup?.let{entries(f,it,f.path+"/Backups")}.orEmpty())
-    }.distinctBy{it.id}.sortedByDescending{it.modified}
+    }+privateEntries()).distinctBy{it.id}.sortedByDescending{it.modified}
     fun backup(w:Workspace,password:String,daily:Boolean):SmartBackupEntry {
         val folder=folders(true).firstOrNull{it.writable}?:throw IOException("Shared storage permission required")
         val j=SafJournal(c,folder.tree)
+        listOf("Data","Attachments","Exports").forEach{j.child(folder.uri,it,Document.MIME_TYPE_DIR,true)}
         val target=j.child(folder.uri,"Backups",Document.MIME_TYPE_DIR,true)?:throw IOException("Backup directory unavailable")
         val hash=SmartArchives.hash(w)
         val stamp=LocalDateTime.now().format(DateTimeFormatter.ofPattern(if(daily)"yyyyMMdd" else "yyyyMMdd-HHmmss"))
@@ -88,6 +91,11 @@ internal class LocalSmartStorage(private val c:Context) {
     }
     fun inspect(entry:SmartBackupEntry,password:String?):BackupArchive.Preview{
         check(!entry.cloud)
+        if(entry.id.startsWith("private:")){
+            val name=entry.id.removePrefix("private:");require(name.matches(Regex("[a-f0-9]{64}\\.htb")))
+            val file=File(recoveryDirectory(),name);check(file.isFile&&file.canonicalFile.parentFile==recoveryDirectory().canonicalFile)
+            return SmartArchives.inspect(c,file,password)
+        }
         val tmp=File.createTempFile("ht-local-read-", ".htb",c.cacheDir)
         try{
             (resolver.openInputStream(Uri.parse(entry.id))?:throw IOException("Backup unavailable")).use{i->tmp.outputStream().use{o->SmartArchives.copyLimited(i,o)}}

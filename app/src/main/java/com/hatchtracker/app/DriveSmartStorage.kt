@@ -107,22 +107,23 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         return items.firstOrNull()
     }
     data class Root(val id:String,val path:String)
-    private fun root(create:Boolean):Root?{
+    private fun roots():List<Root>{
         val myRoot="root"
         val direct=one(childFolders(myRoot,"HatchTracker"))
         val docs=childFolders(myRoot,"Documents")
         val fallback=one(docs.flatMap{childFolders(it.getString("id"),"HatchTracker")})
         val marked=list("mimeType = "+q(FOLDER)+" and appProperties has { key='htFolder' and value='root' }")
         val candidates=(listOfNotNull(direct,fallback)+marked).distinctBy{it.getString("id")}
-        // Never silently create a second root or choose between distinct workspaces.
-        val known=one(candidates)
-        if(known!=null){
+        return candidates.map{known->
             val id=known.getString("id")
             val path=when(id){direct?.optString("id")->"My Drive/HatchTracker";fallback?.optString("id")->"My Drive/Documents/HatchTracker";else->"Google Drive/"+known.optString("name","HatchTracker")}
-            return Root(id,path)
+            Root(id,path)
         }
-        if(!create)return null
-        val made=createFolder(myRoot,"HatchTracker","root",true)
+    }
+    private fun root(create:Boolean):Root?{
+        val known=roots().firstOrNull()
+        if(known!=null||!create)return known
+        val made=createFolder("root","HatchTracker","root",true)
         return Root(made.getString("id"),"My Drive/HatchTracker")
     }
     private fun sub(root:Root,name:String,create:Boolean):String?{
@@ -145,18 +146,17 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         }.sortedByDescending{it.modified}
     }
     fun backups():List<SmartBackupEntry>{
-        val root=root(false)?:return emptyList()
-        return sub(root,"Backups",false)?.let{archiveEntries(it,"backup",root.path+"/Backups")}.orEmpty()
+        return roots().flatMap{root->sub(root,"Backups",false)?.let{archiveEntries(it,"backup",root.path+"/Backups")}.orEmpty()}.distinctBy{it.id}
     }
     data class Revision(val entry:SmartBackupEntry,val parent:String?)
     fun revisions():List<Revision>{
-        val root=root(false)?:return emptyList()
-        val data=sub(root,"Data",false)?:return emptyList()
-        return archiveEntries(data,"sync",root.path+"/Data").map{entry->
+        return roots().flatMap{root->
+        val data=sub(root,"Data",false)?:return@flatMap emptyList()
+        archiveEntries(data,"sync",root.path+"/Data").map{entry->
             val meta=get(entry.id)
             require(entry.revision?.matches(Regex("[a-f0-9-]{36}"))==true&&entry.hash?.matches(Regex("[a-f0-9]{64}"))==true)
             Revision(entry,prop(meta,"htParent").ifBlank{null})
-        }
+        }}.distinctBy{it.entry.id}
     }
     private fun md5(file:File):String=file.inputStream().use{i->
         val digest=MessageDigest.getInstance("MD5");val buf=ByteArray(32768)

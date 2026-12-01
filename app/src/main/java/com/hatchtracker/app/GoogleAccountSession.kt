@@ -105,6 +105,7 @@ internal object GoogleAccountSession {
         scope.launch{try{
             val signed=GoogleAccountSession.signIn(activity)
             account=signed
+            SmartStoragePrefs.allowDiscovery(activity)
             if(BuildConfig.ACCOUNTS_REGISTRY){
                 try{GoogleAccountSession.register(activity,signed)}
                 catch(e:CancellationException){throw e}

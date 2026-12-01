@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
         val store = LocalStore(this)
         SyncWorker.install(this)
         ScheduledBackup.install(this)
+        SmartStorageWorker.install(this)
         setContent {
             var p by remember { mutableStateOf(store.read()) }
             var error by remember { mutableStateOf<String?>(null) }
@@ -120,32 +121,23 @@ class MainActivity : ComponentActivity() {
                 WorkspaceUI(workspaceStore,p.arabic,"catalog",kind,{directory=null},error,{editingWorkspace=it},scrollToTop={pageScroll.scrollTo(0)})
             } else if(!p.completed) {
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                    Text("${p.step+1} / 6")
+                    Text("${(p.step+1).coerceAtMost(5)} / 5")
                     TextButton(onClick={save(p.copy(completed=true))}) {Text(tr("تخطي الإعداد","Skip setup"))}
                 }
-                LinearProgressIndicator(progress={ (p.step+1)/6f },modifier=Modifier.fillMaxWidth().height(5.dp))
+                LinearProgressIndicator(progress={ (p.step+1).coerceAtMost(5)/5f },modifier=Modifier.fillMaxWidth().height(5.dp))
                 when(p.step) {
-                    0 -> { BrandLogo(); PageHeading("HatchTracker",tr("إدارة التحصينات ومتابعة العمليات","Vaccination management & operations tracking")); Text(tr("إدارة السجلات والتقارير في مساحة عمل واحدة.","Manage records and reports in one workspace."),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant); AccountPanel(this@MainActivity,p.arabic,onContinue={save(p.advance())}); }
-                    1 -> { Heading(tr("اختر لغتك","Choose your language"))
-                        Option("العربية",p.arabic){save(p.copy(arabic=true))}
-                        Option("English",!p.arabic){save(p.copy(arabic=false))} }
+                    0 -> { BrandLogo(); Heading(tr("مرحبًا بك","Welcome")); Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={save(p.copy(arabic=true))},modifier=Modifier.weight(1f)){Text("العربية")};OutlinedButton(onClick={save(p.copy(arabic=false))},modifier=Modifier.weight(1f)){Text("English")}}; AccountPanel(this@MainActivity,p.arabic,onContinue={save(p.advance())}) }
+                    1 -> { Heading(tr("بياناتك السابقة","Your previous data")); SmartStoragePanel(p.arabic,"discover",onAccount={save(p.copy(step=0))}) }
                     2 -> { ProfilePanel(workspaceStore,p.arabic,error,onSaved={save(p.advance())}) }
-                    3 -> { Heading(tr("تفضيلات التخزين","Storage preferences")); Text(tr("إذا كنت تستخدم التطبيق على هاتف سابق، استعد بياناتك هنا قبل إضافة سجلات جديدة.","Moving from another phone? Restore your data here before adding new records.")); StorageOptions(p,save,::choose); RecoveryPanel(workspaceStore,p.arabic); BackupPanel(workspaceStore,p.arabic) }
+                    3 -> { Heading(tr("حفظ بياناتك","Keep your data")); SmartStoragePanel(p.arabic,"setup",onAccount={save(p.copy(step=0))}) }
                     4 -> { Heading(tr("ابقَ على اطلاع","Stay informed")); Text(tr("فعّل الإشعارات لتلقي التنبيهات المهمة. يمكنك تغيير اختيارك لاحقًا.","Enable notifications for important messages. Change your choice anytime.")); AppCoreNotificationSettings(p.arabic) }
-                    5 -> { Heading(tr("أنت جاهز!","You're ready!")); Text(tr("ابدأ العمل الآن","Start using HatchTracker"))
-                        OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                            Text(tr("اللغة","Language")+": "+if(p.arabic)"العربية" else "English")
-                            Text(tr("المظهر","Appearance")+": "+when(p.appearance){Appearance.DARK->tr("داكن","Dark");Appearance.LIGHT->tr("فاتح","Light");Appearance.SYSTEM->tr("النظام","System")})
-                            Text("Excel: "+if(p.excel.target==StorageTarget.LOCAL)tr("محلي","Local") else tr("مزود الملفات","Document provider"))
-                            Text(tr("المرفقات","Attachments")+": "+if(p.attachments.target==StorageTarget.LOCAL)tr("محلي","Local") else tr("مزود الملفات","Document provider"))
-                        }}
-                    }
+                    else -> Heading(tr("أنت جاهز!","You're ready!"))
                 }
-                if(p.step!=0&&p.step!=2)Button(onClick={save(p.advance())},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)) {
-                    Text(when(p.step){0->tr("ابدأ الآن","Get started");5->tr("الدخول إلى التطبيق","Open application");else->tr("التالي","Next")})
+                if(p.step!=0&&p.step!=2)Button(onClick={save(if(p.step>=4)p.copy(completed=true,step=5) else p.advance())},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){
+                    Text(if(p.step>=4)tr("ابدأ استخدام التطبيق","Start using the app") else tr("متابعة","Continue"))
                 }
                 if(p.step>0) TextButton(onClick={save(p.copy(step=p.step-1))}){Text(tr("السابق","Previous"))}
-                if(p.step in 1..4) TextButton(onClick={save(p.advance())}){Text(tr("تخطي هذه الخطوة","Skip this step"))}
+                if(p.step in 1..3) TextButton(onClick={save(p.advance())}){Text(tr("تخطي هذه الخطوة","Skip this step"))}
             } else {
                 when(page) {
                     "settings" -> {
@@ -163,7 +155,7 @@ class MainActivity : ComponentActivity() {
                             SettingsRow(tr("طرق التحصين","Methods"),R.drawable.ht_layers){directory=CatalogKind.METHOD}
                         }
                         SettingsGroup(tr("التفضيلات","Preferences")){
-                            SettingsRow(tr("البيانات والتخزين","Data & storage"),R.drawable.ht_storage){page="storage"}
+                            SettingsRow(tr("ملفات العمل","Work files"),R.drawable.ht_storage){page="storage"}
                             HatchDivider()
                             SettingsRow(tr("النسخ الاحتياطي والاستعادة","Backup & restore"),R.drawable.ht_refresh){page="backup"}
                             HatchDivider()
@@ -185,19 +177,21 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }
                     "storage" -> {
-                        PageHeading(tr("البيانات والتخزين","Data & storage"),tr("إدارة الملفات والنسخ والاستعادة","Manage files, backups and recovery"))
-                        Text(tr("تُحفظ بيانات العمل محليًا دائمًا. اختر مجلداتك للمزامنة والاستعادة؛ تسجيل Google لا يربط الملفات تلقائيًا.","Your workspace is always saved locally. Choose folders for sync and recovery; Google sign-in does not automatically link files."),style=MaterialTheme.typography.bodySmall)
-                        StorageOptions(p,save,::choose)
+                        Heading(tr("ملفات العمل","Work files"))
                         WorkbookSettings(workspaceStore,p.arabic)
+                        var legacy by rememberSaveable{mutableStateOf(false)}
+                        TextButton(onClick={legacy=!legacy}){Text(tr("إعدادات الربط السابقة","Previous folder settings"))}
+                        if(legacy)StorageOptions(p,save,::choose)
                         SettingsGroup(tr("استعادة البيانات","Recover data")){SettingsRow(tr("النسخ الاحتياطي والاستعادة","Backup & restore"),R.drawable.ht_refresh){page="backup"}}
-                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                        TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }
                     "backup" -> {
-                        PageHeading(tr("النسخ الاحتياطي والاستعادة","Backup & restore"),tr("انقل بياناتك أو احتفظ بنسخة كاملة","Move your data or keep a complete copy"))
-                        BackupPanel(workspaceStore,p.arabic)
-                        ScheduledBackupPanel(p.arabic)
-                        RecoveryPanel(workspaceStore,p.arabic)
-                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                        Heading(tr("النسخ الاحتياطي والاستعادة","Backup & restore"))
+                        SmartStoragePanel(p.arabic,onAccount={page="account"})
+                        var legacy by rememberSaveable{mutableStateOf(false)}
+                        TextButton(onClick={legacy=!legacy}){Text(tr("استيراد ملفات سابقة وخيارات إضافية","Import older files and more options"))}
+                        if(legacy){BackupPanel(workspaceStore,p.arabic);ScheduledBackupPanel(p.arabic);RecoveryPanel(workspaceStore,p.arabic)}
+                        Button(onClick={page="settings"},modifier=Modifier.fillMaxWidth()){Text(tr("تم","Done"))}
                     }
                     "personalization" -> {
                         PageHeading(tr("التخصيص","Personalization"),tr("اضبط تجربة الاستخدام كما تفضل","Make the app work your way"))
@@ -207,16 +201,16 @@ class MainActivity : ComponentActivity() {
                         }
                         FormGroup(tr("المظهر","Appearance")){AppearanceOptions(p,save)}
                         ReportPreferencesPanel(p.arabic)
-                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                        TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }
                     "notifications" -> {
                         PageHeading(tr("الإشعارات","Notifications"),tr("تحكم في رسائل التطبيق","Manage app messages"))
                         AppCoreNotificationSettings(p.arabic)
-                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                        TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }
                     "profile" -> {
                         ProfilePanel(workspaceStore,p.arabic,error)
-                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                        TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }
                     "about" -> {
                         BrandLogo()
@@ -229,7 +223,7 @@ class MainActivity : ComponentActivity() {
                             listOf(tr("الموقع الرسمي","Official website") to "https://hatchtracker.pages.dev/",tr("سياسة الخصوصية","Privacy policy") to "https://github.com/drkarimelshenawy/HatchTracker/blob/feat/initial-foundation/docs/PRIVACY.md",tr("شروط الاستخدام","Terms of service") to "https://hatchtracker.pages.dev/terms").forEach{(label,url)->TextButton(onClick={try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){error(tr("تعذر فتح الرابط","Could not open link"))}}){Text(label)}}
                         }
                         FormGroup(tr("التطوير","Development")){Text("Developed by K.A");BrandLogo(developer=true)}
-                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                        TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }
                     "updates" -> {
                         PageHeading(tr("التحقق من التحديثات","Check for updates"),tr("تحديث آمن عند توفر إصدار معتمد","Safe updates when approved releases are available"))
@@ -237,7 +231,7 @@ class MainActivity : ComponentActivity() {
                             DetailLine(tr("الإصدار الحالي","Installed version"),BuildConfig.VERSION_NAME)
                             AppCoreUpdatePanel(p.arabic)
                         }
-                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                        TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }
                     else -> {
                         MaintenanceBanner(p.arabic)
