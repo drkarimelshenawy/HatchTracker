@@ -18,7 +18,7 @@ object ReportShare {
     fun share(context:Context,file:File,mime:String){
         val uri=FileProvider.getUriForFile(context,context.packageName+".files",file)
         val send=Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri)
-            .setClipData(ClipData.newRawUri(file.name,uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .apply{clipData=ClipData.newRawUri(file.name,uri);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)}
         context.startActivity(Intent.createChooser(send,null))
     }
 }
