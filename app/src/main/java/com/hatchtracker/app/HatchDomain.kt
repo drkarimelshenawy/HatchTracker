@@ -26,7 +26,7 @@ data class Workspace(val items:List<CatalogItem>,val records:List<Hatch>) {
         require(valid(record.customerId,CatalogKind.CUSTOMER,old?.customerId==record.customerId))
         require(valid(record.methodId,CatalogKind.METHOD,old?.methodId==record.methodId))
         require(record.consumption.all{(id,quantity)->valid(id,CatalogKind.PRODUCT,old?.consumption?.containsKey(id)==true) && quantity.signum()>=0 && quantity.precision()<=15 && quantity.scale() in -9..9})
-        return copy(records=records.filterNot{it.id==record.id}+record)
+        return copy(records=records.filterNot{it.id==record.id}+record.copy(consumption=record.consumption.mapValues{BigDecimal(it.value.toPlainString())}))
     }
     fun filtered(from:LocalDate,to:LocalDate,customer:String?=null,product:String?=null,method:String?=null):List<Hatch>{
         require(!from.isAfter(to))

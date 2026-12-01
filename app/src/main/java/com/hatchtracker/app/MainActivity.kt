@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
                         AppearanceOptions(p,save)
                         CatalogLinks(p.arabic){directory=it}
                         StorageOptions(p,save,::choose)
+                        WorkbookSettings(workspaceStore,p.arabic)
                         LinkRow(tr("التحقق من التحديثات","Check for updates")){page="updates"}
                         LinkRow(tr("عن التطبيق","About")){page="about"}
                         LinkRow(tr("إعادة الجولة التعريفية","Show introduction again")){save(p.copy(completed=false,step=0));page="home"}

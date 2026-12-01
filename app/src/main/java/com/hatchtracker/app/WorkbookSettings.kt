@@ -1,0 +1,51 @@
+package com.hatchtracker.app
+
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable fun WorkbookSettings(store:WorkspaceStore,ar:Boolean){
+    val context=LocalContext.current
+    val engine=remember{MasterWorkbook(context)}
+    val scope=rememberCoroutineScope()
+    var busy by remember{mutableStateOf(false)}
+    var binding by remember{mutableStateOf(engine.bound())}
+    var pending by remember{mutableStateOf(engine.hasPending())}
+    var message by remember{mutableStateOf("")}
+    fun tr(a:String,b:String)=if(ar)a else b
+    fun run(work:suspend ()->Unit){
+        if(busy)return
+        busy=true;message=""
+        scope.launch{try{withContext(Dispatchers.IO){work()}
+            message=tr("اكتملت الكتابة والتحقق من القراءة. رفع Drive غير مؤكد.","Write/readback completed. Drive upload is not confirmed.")
+        }catch(e:Exception){message=e.localizedMessage?:tr("تعذرت العملية","Operation failed")}
+        finally{binding=engine.bound();pending=engine.hasPending();busy=false}}
+    }
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(MasterWorkbook.MIME)){uri->
+        if(uri!=null)run{
+            context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            engine.bindNew(uri,store.read())
+        }
+    }
+    OutlinedCard(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(tr("ملف Excel الأساسي","Primary Excel workbook"),style=MaterialTheme.typography.titleMedium)
+            Text(if(binding==null)tr("لا يوجد ملف خارجي مرتبط","No external workbook linked") else tr("ملف مرتبط؛ الوصول يتحقق عند المزامنة","Workbook linked; access verified on sync"))
+            if(pending)Text(tr("توجد كتابة معلقة محفوظة محليًا","A pending write is retained locally"))
+            Button(enabled=!busy,onClick={run{engine.materialize(store.read())}},modifier=Modifier.fillMaxWidth()){Text(tr("إنشاء / تحديث النسخة المحلية","Create / refresh local workbook"))}
+            if(binding==null)OutlinedButton(enabled=!busy,onClick={picker.launch("HatchTracker.xlsx")},modifier=Modifier.fillMaxWidth()){Text(tr("إنشاء ملف جديد واختيار مكانه","Create and link a new workbook"))}
+            else OutlinedButton(enabled=!busy,onClick={run{engine.sync(store.read())}},modifier=Modifier.fillMaxWidth()){Text(tr("مزامنة / إعادة المحاولة","Sync / retry"))}
+            Text(tr("الربط بملف موجود والاستعادة التلقائية ما زالا قيد التطوير. لا تستبدل ملفًا مستخدمًا.","Existing workbook import and automatic recovery are not yet enabled. Do not replace a used workbook."),style=MaterialTheme.typography.bodySmall)
+            if(message.isNotEmpty())Text(message)
+        }
+    }
+}

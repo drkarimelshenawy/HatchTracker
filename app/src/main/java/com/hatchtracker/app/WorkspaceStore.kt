@@ -36,7 +36,11 @@ class WorkspaceStore(context:Context){
             Hatch(r.getString("id"),LocalDate.parse(r.getString("day")),r.getInt("number"),r.getString("customer"),r.getLong("birds"),r.getString("method"),c.keys().asSequence().associateWith{BigDecimal(c.getString(it))},r.getString("notes"))
         }})
     }
-    @Synchronized fun write(w:Workspace){
+    @Synchronized fun replace(expected:Workspace,w:Workspace){
+        check(read()==expected){"Local data changed; reopen the screen before saving"}
+        write(w)
+    }
+    private fun write(w:Workspace){
         val items=JSONArray();w.items.forEach{items.put(JSONObject().put("id",it.id).put("kind",it.kind.name).put("name",it.name).put("unit",it.unit).put("archived",it.archived).put("phone",it.phone).put("address",it.address).put("notes",it.notes))}
         val rows=JSONArray();w.records.forEach{r->val c=JSONObject();r.consumption.forEach{(id,n)->c.put(id,n.toPlainString())};rows.put(JSONObject().put("id",r.id).put("day",r.day.toString()).put("number",r.number).put("customer",r.customerId).put("birds",r.birds).put("method",r.methodId).put("consumption",c).put("notes",r.notes))}
         val bytes=JSONObject().put("schema",1).put("items",items).put("records",rows).toString().toByteArray(Charsets.UTF_8)
