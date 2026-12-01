@@ -4,6 +4,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,7 +34,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
 @Composable fun CatalogLinks(ar:Boolean,open:(CatalogKind)->Unit){
     CatalogKind.entries.forEach{k->OutlinedButton(onClick={open(k)},modifier=Modifier.fillMaxWidth()){Text(kindLabel(k,ar))}}
 }
-@Composable fun WorkspaceUI(store:WorkspaceStore,ar:Boolean,page:String,kind:CatalogKind?,back:()->Unit,error:(String)->Unit,editingChanged:(Boolean)->Unit={},navigate:(String)->Unit={}){
+@Composable fun WorkspaceUI(store:WorkspaceStore,ar:Boolean,page:String,kind:CatalogKind?,back:()->Unit,error:(String)->Unit,editingChanged:(Boolean)->Unit={},navigate:(String)->Unit={},addRequested:Boolean=false,consumeAdd:()->Unit={}){
     fun tr(a:String,b:String)=if(ar)a else b
     var w by remember(store){mutableStateOf<Workspace?>(null)}
     var loadError by remember(store){mutableStateOf(false)}
@@ -39,8 +46,9 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     val newDate=LocalDate.parse(newDateText)
     var editorGeneration by rememberSaveable{mutableIntStateOf(0)}
     var activeCatalog by remember{mutableStateOf<CatalogKind?>(null)}
-    var from by remember(page){mutableStateOf((if(page=="records")LocalDate.now() else LocalDate.now().withDayOfMonth(1)).toString())}
-    var to by remember(page){mutableStateOf(LocalDate.now().toString())}
+    var from by rememberSaveable(page){mutableStateOf(LocalDate.now().toString())}
+    var to by rememberSaveable(page){mutableStateOf(LocalDate.now().toString())}
+    LaunchedEffect(addRequested,w!=null){if(addRequested&&w!=null){if(!busy){newDateText=if(page=="records")runCatching{LocalDate.parse(to).toString()}.getOrDefault(LocalDate.now().toString()) else LocalDate.now().toString();newRecord=true};consumeAdd()}}
     var filterCustomer by remember{mutableStateOf("")}
     var filterProduct by remember{mutableStateOf("")}
     var filterMethod by remember{mutableStateOf("")}
@@ -140,79 +148,149 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     val rows=runCatching{value.filtered(LocalDate.parse(from),LocalDate.parse(to),filterCustomer.ifBlank{null},filterProduct.ifBlank{null},filterMethod.ifBlank{null})}.getOrNull()?.filter{r->
         page!="records"||search.isBlank()||r.notes.contains(search,true)||r.number.toString()==search.trim()||value.items.any{it.id in listOf(r.customerId,r.methodId)&&it.name.contains(search,true)}
     }
-    Text(when(page){"records"->tr("السجلات","Records");"reports"->tr("التقارير","Reports");else->tr("نظرة عامة","Overview")},style=MaterialTheme.typography.headlineMedium)
-    if(page=="home"){
-        Button(onClick={newDateText=LocalDate.now().toString();newRecord=true},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(tr("تسجيل Hatch جديد","New hatch"))}
-        OutlinedButton(onClick={navigate("records")},modifier=Modifier.fillMaxWidth()){Text(tr("سجلات اليوم","Today's records"))}
-        OutlinedButton(onClick={navigate("reports")},modifier=Modifier.fillMaxWidth()){Text(tr("مركز التقارير","Reports center"))}
-    }
-    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-        TextButton(onClick={from=LocalDate.now().toString();to=from}){Text(tr("اليوم","Today"))}
-        TextButton(onClick={from=LocalDate.now().minusDays(1).toString();to=from}){Text(tr("أمس","Yesterday"))}
-        TextButton(onClick={from=LocalDate.now().withDayOfMonth(1).toString();to=LocalDate.now().toString()}){Text(tr("الشهر","Month"))}
-    }
-    if(page=="reports"){
-        Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-            TextButton(onClick={val d=LocalDate.now();from=d.with(java.time.DayOfWeek.MONDAY).toString();to=d.toString()}){Text(tr("الأسبوع","Week"))}
-            TextButton(onClick={val d=LocalDate.now();from=d.withDayOfYear(1).toString();to=d.toString()}){Text(tr("السنة","Year"))}
-            TextButton(onClick={from=value.records.minOfOrNull{it.day}?.toString()?:LocalDate.now().toString();to=value.records.maxOfOrNull{it.day}?.toString()?:LocalDate.now().toString()}){Text(tr("الكل","All time"))}
+    HatchHeader(when(page){"records"->tr("السجلات","Records");"reports"->tr("التقارير","Reports");else->tr("نظرة عامة","Overview")},when(page){"records"->tr("تصفح وإدارة الإدخالات","Browse and manage entries");"reports"->tr("تصدير ومشاركة النتائج","Export and share insights");else->tr("متابعة عمليات التحصين","Vaccination dashboard")})
+    val today=LocalDate.now()
+    val periods=buildList<Triple<String,LocalDate,LocalDate>>{
+        add(Triple(tr("اليوم","Today"),today,today))
+        add(Triple(tr("أمس","Yesterday"),today.minusDays(1),today.minusDays(1)))
+        if(page=="reports")add(Triple(tr("الأسبوع","Week"),today.with(java.time.DayOfWeek.MONDAY),today))
+        add(Triple(tr("الشهر","Month"),today.withDayOfMonth(1),today))
+        if(page=="reports"){
+            add(Triple(tr("السنة","Year"),today.withDayOfYear(1),today))
+            add(Triple(tr("الكل","All time"),value.records.minOfOrNull{it.day}?:today,value.records.maxOfOrNull{it.day}?:today))
         }
     }
+    if(page=="home")SectionTitle(tr("ملخص الفترة","Period summary"))
+    val chosen=periods.indexOfFirst{(_,a,b)->from==a.toString()&&to==b.toString()}
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+        periods.forEachIndexed{i,(label,a,b)->FilterChip(selected=i==chosen,onClick={from=a.toString();to=b.toString()},label={Text(label)})}
+    }
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        DateField(tr("من","From"),from,{from=it},ar,Modifier.weight(1f))
+        DateField(tr("إلى","To"),to,{to=it},ar,Modifier.weight(1f))
+    }
     if(page=="reports"){
-        var showPrevious by remember{mutableStateOf(false)}
-        OutlinedButton(onClick={showPrevious=!showPrevious},modifier=Modifier.fillMaxWidth()){Text(tr("الفترات السابقة","Previous periods"))}
-        if(showPrevious)Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
-            listOf("day" to tr("أول أمس","Two days ago"),"week" to tr("الأسبوع السابق","Previous week"),"month" to tr("الشهر السابق","Previous month"),"year" to tr("السنة السابقة","Previous year")).forEach{(period,label)->
-                TextButton(onClick={val range=ReportPeriods.previous(LocalDate.now(),period);from=range.first.toString();to=range.second.toString();showPrevious=false}){Text(label)}
+        var previous by remember{mutableStateOf(false)}
+        Box{
+            TextButton(onClick={previous=true}){Text(tr("الفترات السابقة","Previous periods")+"  ▾")}
+            DropdownMenu(expanded=previous,onDismissRequest={previous=false}){
+                listOf("day" to tr("أول أمس","Two days ago"),"week" to tr("الأسبوع السابق","Previous week"),"month" to tr("الشهر السابق","Previous month"),"year" to tr("السنة السابقة","Previous year")).forEach{(period,label)->
+                    DropdownMenuItem(text={Text(label)},onClick={val range=ReportPeriods.previous(today,period);from=range.first.toString();to=range.second.toString();previous=false})
+                }
             }
         }
     }
-    DateField(tr("من","From"),from,{from=it},ar)
-    DateField(tr("إلى","To"),to,{to=it},ar)
     if(page=="records"){
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-            TextButton(onClick={runCatching{LocalDate.parse(from).minusDays(1)}.getOrNull()?.let{from=it.toString();to=from}}){Text(tr("اليوم السابق","Previous day"))}
-            TextButton(onClick={runCatching{LocalDate.parse(to).plusDays(1)}.getOrNull()?.let{from=it.toString();to=from}}){Text(tr("اليوم التالي","Next day"))}
-        }
-        OutlinedTextField(search,{search=it},label={Text(tr("بحث في السجلات","Search records"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(search,{search=it},placeholder={Text(tr("بحث في السجلات","Search records"))},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),leadingIcon={Icon(painterResource(R.drawable.ht_search),null,Modifier.size(21.dp))})
     }
     if(page!="home"){
-        SelectItem(tr("العميل","Customer"),value.items.filter{it.kind==CatalogKind.CUSTOMER},filterCustomer,{filterCustomer=it},tr("الكل","All"))
-        SelectItem(tr("الصنف","Product"),value.items.filter{it.kind==CatalogKind.PRODUCT},filterProduct,{filterProduct=it},tr("الكل","All"))
-        SelectItem(tr("الطريقة","Method"),value.items.filter{it.kind==CatalogKind.METHOD},filterMethod,{filterMethod=it},tr("الكل","All"))
-    }
-    if(rows==null){Text(tr("تحقق من الفترة","Check date range"));return}
-    val totals=value.summarize(rows)
-    OutlinedCard(Modifier.fillMaxWidth()){
-        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Text(tr("إجمالي الطيور","Birds")+": "+totals.birds,style=MaterialTheme.typography.titleLarge)
-            Text(tr("الهاتشات","Hatches")+": "+totals.hatches)
-            Text(tr("العملاء","Customers")+": "+totals.customers)
-            Text(tr("أيام العمل","Working days")+": "+totals.days)
-            value.items.filter{it.kind==CatalogKind.PRODUCT}.forEach{item->Text(item.name+": "+(totals.consumption[item.id]?:BigDecimal.ZERO).toPlainString()+" "+item.unit)}
+        var filters by rememberSaveable{mutableStateOf(false)}
+        val count=listOf(filterCustomer,filterProduct,filterMethod).count{it.isNotBlank()}
+        Card(onClick={filters=!filters},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+            Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                Icon(painterResource(R.drawable.nav_settings),null,Modifier.size(20.dp),tint=MaterialTheme.colorScheme.primary)
+                Text(tr("الفلاتر","Filters")+(if(count>0)" · "+count else ""),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                Text(if(filters)"−" else "+",style=MaterialTheme.typography.titleLarge)
+            }
+        }
+        if(filters){
+            SelectItem(tr("العميل","Customer"),value.items.filter{it.kind==CatalogKind.CUSTOMER},filterCustomer,{filterCustomer=it},tr("الكل","All"))
+            SelectItem(tr("الصنف","Product"),value.items.filter{it.kind==CatalogKind.PRODUCT},filterProduct,{filterProduct=it},tr("الكل","All"))
+            SelectItem(tr("الطريقة","Method"),value.items.filter{it.kind==CatalogKind.METHOD},filterMethod,{filterMethod=it},tr("الكل","All"))
+            if(count>0)TextButton(onClick={filterCustomer="";filterProduct="";filterMethod=""}){Text(tr("مسح الفلاتر","Clear filters"))}
         }
     }
-    if(page=="records")Button(onClick={newDateText=runCatching{LocalDate.parse(to)}.getOrDefault(LocalDate.now()).toString();newRecord=true},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل Hatch جديد","New hatch"))}
+    if(rows==null){Text(tr("تحقق من الفترة","Check date range"),color=MaterialTheme.colorScheme.error);return}
+    val totals=value.summarize(rows)
+    SummaryTiles(tr("إجمالي الطيور","Birds") to totals.birds.toString(),tr("الهاتشات","Hatches") to totals.hatches.toString(),tr("العملاء","Customers") to totals.customers.toString(),tr("أيام العمل","Working days") to totals.days.toString())
     if(page=="home"){
+        SectionTitle(tr("إجراءات سريعة","Quick actions"))
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            ActionTile(tr("تسجيل Hatch جديد","New hatch"),R.drawable.ht_add,Modifier.weight(1f),true){newDateText=today.toString();newRecord=true}
+            ActionTile(tr("سجلات اليوم","Today's records"),R.drawable.nav_records,Modifier.weight(1f)){navigate("records")}
+            ActionTile(tr("مركز التقارير","Reports center"),R.drawable.nav_reports,Modifier.weight(1f)){navigate("reports")}
+        }
         DashboardStorageStatus(ar)
-        CatalogLinks(ar){activeCatalog=it}
+    }
+    var showTotals by rememberSaveable(page){mutableStateOf(false)}
+    if(page!="records"){
+        Card(modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+            Column(Modifier.padding(12.dp)){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    SectionTitle(tr("إجمالي الأصناف","Product totals"),Modifier.weight(1f))
+                    TextButton(onClick={showTotals=!showTotals}){Text(if(showTotals)tr("إخفاء","Hide") else tr("عرض","View"))}
+                }
+                if(showTotals)value.items.filter{it.kind==CatalogKind.PRODUCT}.forEach{item->
+                    HatchDivider()
+                    Row(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+                        Text(item.name,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                        Text((totals.consumption[item.id]?:BigDecimal.ZERO).toPlainString()+" "+item.unit,fontWeight=FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+    if(page=="home"){
+        SettingsGroup(tr("الإدارة","Management")){
+            SettingsRow(tr("العملاء","Customers"),R.drawable.ht_people){activeCatalog=CatalogKind.CUSTOMER}
+            HatchDivider()
+            SettingsRow(tr("الأصناف والتحصينات","Products"),R.drawable.ht_box){activeCatalog=CatalogKind.PRODUCT}
+            HatchDivider()
+            SettingsRow(tr("طرق التحصين","Methods"),R.drawable.ht_layers){activeCatalog=CatalogKind.METHOD}
+        }
     }
     if(page=="records"){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+            TextButton(onClick={runCatching{LocalDate.parse(from).minusDays(1)}.getOrNull()?.let{from=it.toString();to=from}}){Text(tr("‹ السابق","‹ Previous"))}
+            Text(if(from==to)from else from+" – "+to,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+            TextButton(onClick={runCatching{LocalDate.parse(to).plusDays(1)}.getOrNull()?.let{from=it.toString();to=from}}){Text(tr("التالي ›","Next ›"))}
+        }
+        SectionTitle(tr("السجلات","Records")+" ("+rows.size+")")
+        if(rows.isEmpty()){
+            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+                Column(Modifier.fillMaxWidth().padding(22.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Icon(painterResource(R.drawable.nav_records),null,Modifier.size(34.dp),tint=MaterialTheme.colorScheme.primary)
+                    Text(tr("لا توجد سجلات في هذه الفترة","No records in this period"),style=MaterialTheme.typography.titleSmall)
+                    Text(tr("اضغط + لإضافة سجل جديد","Tap + to add a new record"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         val names=value.items.associate{it.id to it.name}
         rows.groupBy{it.day}.forEach{(day,group)->
-            Text(day.toString()+" · "+tr("طيور","Birds")+": "+value.summarize(group).birds,style=MaterialTheme.typography.titleMedium)
-            group.forEach{r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                Text("Hatch "+r.number+" · "+(names[r.customerId]?:r.customerId))
-                Text(r.birds.toString()+" · "+(names[r.methodId]?:r.methodId))
-                TextButton(onClick={detail=r}){Text(tr("التفاصيل","Details"))}
-                TextButton(onClick={attachingId=r.id}){Text(tr("المرفقات","Attachments")+" ("+value.attachments.count{it.recordId==r.id}+")")}
-                Row{TextButton(onClick={editId=r.id}){Text(tr("تعديل","Edit"))};TextButton(onClick={deleting=r}){Text(tr("حذف","Delete"))}}
-            }}}
+            Text(day.toString()+" · "+tr("طيور","Birds")+": "+value.summarize(group).birds,style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            group.forEach{r->
+                Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                            HatchIconTile(R.drawable.ht_egg)
+                            Column(Modifier.weight(1f)){
+                                Text("Hatch "+r.number,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                                Text(names[r.customerId]?:r.customerId,style=MaterialTheme.typography.bodyMedium)
+                                Text(names[r.methodId]?:r.methodId,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Column(horizontalAlignment=Alignment.End){Text(r.birds.toString(),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Text(tr("طيور","Birds"),style=MaterialTheme.typography.labelSmall)}
+                        }
+                        HatchDivider()
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                            TextButton(onClick={detail=r}){Text(tr("التفاصيل","Details"))}
+                            TextButton(onClick={attachingId=r.id}){Text(tr("المرفقات","Attachments")+" ("+value.attachments.count{it.recordId==r.id}+")")}
+                            var menu by remember(r.id){mutableStateOf(false)}
+                            Box{
+                                IconButton(onClick={menu=true}){Icon(painterResource(R.drawable.ht_more),tr("المزيد","More"))}
+                                DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                                    DropdownMenuItem(text={Text(tr("تعديل","Edit"))},onClick={menu=false;editId=r.id})
+                                    DropdownMenuItem(text={Text(tr("حذف","Delete"))},onClick={menu=false;deleting=r})
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     if(page=="reports"){
-        OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-            Text(tr("تخصيص التقرير","Report options"),style=MaterialTheme.typography.titleMedium)
+        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){Column(Modifier.padding(12.dp)){
+            SectionTitle(tr("تخصيص التقرير","Report options"))
             ReportToggle(tr("الملف المهني","Professional identity"),options.identity){options=options.copy(identity=it)}
             ReportToggle(tr("تقرير تفصيلي","Detailed report"),options.detailed){options=options.copy(detailed=it)}
             ReportToggle(tr("الملاحظات","Notes"),options.notes){options=options.copy(notes=it)}
@@ -220,16 +298,20 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             ReportToggle(tr("شعار الشركة (إن وجد)","Company logo (if set)"),options.companyLogo){options=options.copy(companyLogo=it)}
             ReportToggle(tr("الصور داخل PDF","Photos in PDF"),options.photos){options=options.copy(photos=it)}
         }}
-        Button(enabled=!busy,onClick={busy=true;scope.launch{try{exportBytes=withContext(Dispatchers.Default){Workbook.make(value,rows,true,options,from+" — "+to,ReportMedia.logo(context,value,options))};export.launch("HatchTracker-Report-"+from+"-"+to+".xlsx")}catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تصدير تقرير Excel","Export Excel report"))}
-        Button(enabled=!busy,onClick={busy=true;scope.launch{try{pdfBytes=withContext(Dispatchers.Default){PdfReport.make(value,rows,from,to,ar,options,context)};pdfPicker.launch("HatchTracker-Report-"+from+"-"+to+".pdf")}catch(e:Exception){error(e.localizedMessage?:"PDF generation failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تصدير تقرير PDF","Export PDF report"))}
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        Button(enabled=!busy,onClick={busy=true;scope.launch{try{exportBytes=withContext(Dispatchers.Default){Workbook.make(value,rows,true,options,from+" — "+to,ReportMedia.logo(context,value,options))};export.launch("HatchTracker-Report-"+from+"-"+to+".xlsx")}catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("تصدير Excel","Export Excel"))}
+        Button(enabled=!busy,onClick={busy=true;scope.launch{try{pdfBytes=withContext(Dispatchers.Default){PdfReport.make(value,rows,from,to,ar,options,context)};pdfPicker.launch("HatchTracker-Report-"+from+"-"+to+".pdf")}catch(e:Exception){error(e.localizedMessage?:"PDF generation failed")}finally{busy=false}}},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("تصدير PDF","Export PDF"))}
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
         OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{
             val f=withContext(Dispatchers.IO){ReportShare.stage(context,"HatchTracker-Report-"+from+"-"+to+".xlsx",Workbook.make(value,rows,true,options,from+" — "+to,ReportMedia.logo(context,value,options)))}
             ReportShare.share(context,f,MasterWorkbook.MIME)
-        }catch(e:Exception){error(e.localizedMessage?:"Share failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("مشاركة Excel","Share Excel"))}
+        }catch(e:Exception){error(e.localizedMessage?:"Share failed")}finally{busy=false}}},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("مشاركة Excel","Share Excel"))}
         OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{
             val f=withContext(Dispatchers.IO){ReportShare.stage(context,"HatchTracker-Report-"+from+"-"+to+".pdf",PdfReport.make(value,rows,from,to,ar,options,context))}
             ReportShare.share(context,f,"application/pdf")
-        }catch(e:Exception){error(e.localizedMessage?:"Share failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("مشاركة PDF","Share PDF"))}
+        }catch(e:Exception){error(e.localizedMessage?:"Share failed")}finally{busy=false}}},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("مشاركة PDF","Share PDF"))}
+        }
         if(exportMessage.isNotEmpty())Text(exportMessage)
     }
     deleting?.let{r->AlertDialog(onDismissRequest={deleting=null},title={Text(tr("حذف السجل؟","Delete record?"))},text={Text(r.day.toString()+" · Hatch "+r.number)},confirmButton={TextButton(enabled=!busy,onClick={persist(value.copy(records=value.records.filterNot{it.id==r.id},attachments=value.attachments.filterNot{it.recordId==r.id})){deleting=null}}){Text(tr("حذف","Delete"))}},dismissButton={TextButton(onClick={deleting=null}){Text(tr("إلغاء","Cancel"))}})}
@@ -319,9 +401,9 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun DateField(label:String,value:String,change:(String)->Unit,ar:Boolean){
+@Composable private fun DateField(label:String,value:String,change:(String)->Unit,ar:Boolean,modifier:Modifier=Modifier.fillMaxWidth()){
     var open by remember{mutableStateOf(false)}
-    OutlinedButton(onClick={open=true},modifier=Modifier.fillMaxWidth()){Text(label+": "+value)}
+    OutlinedButton(onClick={open=true},modifier=modifier,shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp)){Column(horizontalAlignment=Alignment.CenterHorizontally){Text(label,style=MaterialTheme.typography.labelSmall);Text(value,style=MaterialTheme.typography.labelMedium,maxLines=1)}}
     if(open){
         val d=runCatching{LocalDate.parse(value)}.getOrDefault(LocalDate.now())
         val state=rememberDatePickerState(initialSelectedDateMillis=d.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli())

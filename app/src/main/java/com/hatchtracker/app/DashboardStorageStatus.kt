@@ -3,6 +3,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
@@ -25,12 +27,24 @@ import kotlinx.coroutines.*
         }}catch(e:CancellationException){throw e}catch(e:Exception){status="error"}
         delay(2000)
     }}
-    OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-        Text(tr("حالة التخزين","Storage status"),style=MaterialTheme.typography.titleMedium)
-        Text("Excel: "+if(!excelDrive)tr("محلي","Local") else if(bound)tr("ملف مرتبط","Linked workbook") else tr("مطلوب الربط","Link required"))
-        Text(tr("المرفقات: ","Attachments: ")+if(mediaDrive)tr("مزود الملفات","Document provider") else tr("محلي","Local"))
-        if(pending>0)Text(tr("مرفقات معلقة: ","Pending attachments: ")+pending)
-        Text(when(if(pending>0&&status!="running")"pending" else status){"provider"->tr("تحقق المزود؛ الرفع السحابي غير مؤكد","Provider verified; cloud upload unconfirmed");"pending"->tr("عمليات معلقة؛ البيانات المحلية محفوظة","Pending operations; local data retained");"running"->tr("جارٍ الحفظ","Saving");"local"->tr("تم تحديث النسخة المحلية","Local copy updated");"error"->tr("تعذر قراءة الحالة","Status unavailable");else->tr("لم يتم التحقق بعد","Not verified yet")})
+    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        SectionTitle(tr("حالة التخزين","Storage status"))
+        StorageLine("Excel",if(!excelDrive)tr("محلي","Local") else if(bound)tr("ملف مرتبط","Linked workbook") else tr("مطلوب الربط","Link required"),R.drawable.nav_records)
+        HatchDivider()
+        StorageLine(tr("المرفقات","Attachments"),if(mediaDrive)tr("مزود الملفات","Document provider") else tr("محلي","Local"),R.drawable.ht_attachment)
+        HatchDivider()
+        if(pending>0)Text(tr("مرفقات معلقة: ","Pending attachments: ")+pending,style=MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Icon(painterResource(R.drawable.ht_info),null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary)
+            Text(when(if(pending>0&&status!="running")"pending" else status){"provider"->tr("تحقق المزود؛ الرفع السحابي غير مؤكد","Provider verified; cloud upload unconfirmed");"pending"->tr("عمليات معلقة؛ البيانات المحلية محفوظة","Pending operations; local data retained");"running"->tr("جارٍ الحفظ","Saving");"local"->tr("تم تحديث النسخة المحلية","Local copy updated");"error"->tr("تعذر قراءة الحالة","Status unavailable");else->tr("لم يتم التحقق بعد","Not verified yet")},Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if(status=="pending"||pending>0)TextButton(onClick={SyncWorker.enqueue(c)}){Text(tr("إعادة المحاولة","Retry"))}
     }}
+}
+@Composable private fun StorageLine(label:String,value:String,icon:Int){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        Icon(painterResource(icon),null,Modifier.size(22.dp),tint=MaterialTheme.colorScheme.primary)
+        Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+        Surface(shape=androidx.compose.foundation.shape.RoundedCornerShape(8.dp),color=MaterialTheme.colorScheme.primaryContainer){Text(value,Modifier.padding(horizontal=9.dp,vertical=5.dp),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onPrimaryContainer)}
+    }
 }

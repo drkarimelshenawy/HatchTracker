@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -57,21 +59,11 @@ class MainActivity : ComponentActivity() {
                     else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
-            val colors = if (dark) darkColorScheme(
-                primary = Color(0xFF10C58B), onPrimary = Color(0xFF06251C),
-                background = Color(0xFF101418), surface = Color(0xFF1A2128),
-                onBackground = Color(0xFFF1F5F9), onSurface = Color(0xFFF1F5F9),
-                onSurfaceVariant = Color(0xFFAAB5BF), outline = Color(0xFF63717D)
-            ) else lightColorScheme(
-                primary = Color(0xFF006B50), onPrimary = Color.White,
-                background = Color(0xFFF7F8FA), surface = Color.White,
-                onBackground = Color(0xFF102B3B), onSurface = Color(0xFF102B3B),
-                onSurfaceVariant = Color(0xFF4B5B65), outline = Color(0xFF788691)
-            )
+            val colors = hatchColors(dark)
             val systemConfig=LocalConfiguration.current
             val localized=remember(systemConfig,p.arabic){Configuration(systemConfig).apply{setLocales(LocaleList(Locale.forLanguageTag(if(p.arabic)"ar-EG" else "en-US")));setLayoutDirection(locales[0])}}
             CompositionLocalProvider(LocalConfiguration provides localized,LocalLayoutDirection provides if (p.arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                MaterialTheme(colorScheme = colors) {
+                MaterialTheme(colorScheme = colors, typography=hatchTypography(),shapes=Shapes(small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(22.dp))) {
                     Surface(Modifier.fillMaxSize(), color = colors.background) {
                         FoundationScreen(p, ::save, store, { error = it })
                         error?.let { message ->
@@ -108,10 +100,13 @@ class MainActivity : ComponentActivity() {
             if(directory!=null) directory=null else if(page!="home") page=if(page in listOf("profile","about","updates","storage","personalization","notifications"))"settings" else "home" else if(p.completed)workingPage="home" else save(p.copy(step=p.step-1))
         }
         var editingWorkspace by remember { mutableStateOf(false) }
+        var addRequested by rememberSaveable{mutableStateOf(false)}
+        val showFab=p.completed&&directory==null&&page=="home"&&!editingWorkspace&&workingPage in listOf("home","records")
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        Box(Modifier.weight(1f).fillMaxWidth()){
         key(page,workingPage,directory,p.completed,p.step){
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement=Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp).padding(top=12.dp,bottom=if(showFab)92.dp else 20.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)) {
             val kind=directory
             if(kind!=null) {
                 TextButton(enabled=!editingWorkspace,onClick={directory=null}) { Text(tr("رجوع","Back")) }
@@ -148,20 +143,31 @@ class MainActivity : ComponentActivity() {
             } else {
                 when(page) {
                     "settings" -> {
-                        Heading(tr("الإعدادات","Settings"))
-                        Text(tr("الهوية المهنية","Professional identity"),style=MaterialTheme.typography.titleMedium)
-                        LinkRow(tr("الملف التعريفي المهني","Professional profile")){page="profile"}
-                        Text(tr("الإدارة","Management"),style=MaterialTheme.typography.titleMedium)
-                        CatalogLinks(p.arabic){directory=it}
-                        Text(tr("التفضيلات","Preferences"),style=MaterialTheme.typography.titleMedium)
-                        LinkRow(tr("البيانات والتخزين","Data & storage")){page="storage"}
-                        LinkRow(tr("اللغة والمظهر والتقارير","Language, appearance & reports")){page="personalization"}
-                        Text(tr("التطبيق","Application"),style=MaterialTheme.typography.titleMedium)
-                        LinkRow(tr("الإشعارات","Notifications")){page="notifications"}
-                        LinkRow(tr("التحقق من التحديثات","Check for updates")){page="updates"}
-                        LinkRow(tr("عن التطبيق","About")){page="about"}
-                        LinkRow(tr("إعادة الجولة التعريفية","Show introduction again")){save(p.copy(completed=false,step=0));page="home"}
-                        TextButton(onClick={page="home"}){Text(tr("رجوع","Back"))}
+                        HatchHeader(tr("الإعدادات","Settings"),tr("إدارة التطبيق وتفضيلاته","App preferences and management"))
+                        SettingsGroup(tr("الهوية المهنية","Professional identity")){
+                            SettingsRow(tr("الملف التعريفي المهني","Professional profile"),R.drawable.ht_person){page="profile"}
+                        }
+                        SettingsGroup(tr("الإدارة","Management")){
+                            SettingsRow(tr("العملاء","Customers"),R.drawable.ht_people){directory=CatalogKind.CUSTOMER}
+                            HatchDivider()
+                            SettingsRow(tr("الأصناف والتحصينات","Products"),R.drawable.ht_box){directory=CatalogKind.PRODUCT}
+                            HatchDivider()
+                            SettingsRow(tr("طرق التحصين","Methods"),R.drawable.ht_layers){directory=CatalogKind.METHOD}
+                        }
+                        SettingsGroup(tr("التفضيلات","Preferences")){
+                            SettingsRow(tr("البيانات والتخزين","Data & storage"),R.drawable.ht_storage){page="storage"}
+                            HatchDivider()
+                            SettingsRow(tr("اللغة والمظهر والتقارير","Language, appearance & reports"),R.drawable.nav_settings){page="personalization"}
+                        }
+                        SettingsGroup(tr("التطبيق","Application")){
+                            SettingsRow(tr("الإشعارات","Notifications"),R.drawable.ht_bell){page="notifications"}
+                            HatchDivider()
+                            SettingsRow(tr("التحقق من التحديثات","Check for updates"),R.drawable.ht_refresh){page="updates"}
+                            HatchDivider()
+                            SettingsRow(tr("عن التطبيق","About"),R.drawable.ht_info){page="about"}
+                            HatchDivider()
+                            SettingsRow(tr("إعادة الجولة التعريفية","Show introduction again"),R.drawable.ht_play){save(p.copy(completed=false,step=0));page="home"}
+                        }
                     }
                     "storage" -> {
                         Heading(tr("البيانات والتخزين","Data & storage"))
@@ -207,18 +213,19 @@ class MainActivity : ComponentActivity() {
                     else -> {
                         MaintenanceBanner(p.arabic)
                         BulletinBanner(p.arabic)
-                        if(workingPage=="home"&&!editingWorkspace){BrandLogo();Heading("HatchTracker")}
-                        WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error,{editingWorkspace=it},{workingPage=it})
+                        WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error,{editingWorkspace=it},{workingPage=it},addRequested,{addRequested=false})
 
                     }
                 }
             }
         }
         }
-        if(p.completed&&directory==null&&page=="home"&&!editingWorkspace){
-            NavigationBar {
+        if(showFab)FloatingActionButton(onClick={addRequested=true},modifier=Modifier.align(Alignment.BottomEnd).padding(end=18.dp,bottom=16.dp).size(58.dp),shape=CircleShape,containerColor=MaterialTheme.colorScheme.primary,contentColor=MaterialTheme.colorScheme.onPrimary){Icon(painterResource(R.drawable.ht_add),tr("تسجيل Hatch جديد","New hatch"),Modifier.size(30.dp))}
+        }
+        if(p.completed&&directory==null&&page in listOf("home","settings")&&!editingWorkspace){
+            NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp) {
                 listOf("home" to tr("الرئيسية","Home"),"records" to tr("السجلات","Records"),"reports" to tr("التقارير","Reports"),"settings" to tr("الإعدادات","Settings")).forEach{(key,label)->
-                    NavigationBarItem(selected=workingPage==key,onClick={if(key=="settings")page="settings" else workingPage=key},icon={Icon(painterResource(when(key){"home"->R.drawable.nav_home;"records"->R.drawable.nav_records;"reports"->R.drawable.nav_reports;else->R.drawable.nav_settings}),contentDescription=null,modifier=Modifier.size(24.dp))},label={Text(label,maxLines=1)})
+                    NavigationBarItem(selected=(if(page=="settings")"settings" else workingPage)==key,onClick={addRequested=false;if(key=="settings")page="settings" else {page="home";workingPage=key}},colors=NavigationBarItemDefaults.colors(selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary,indicatorColor=MaterialTheme.colorScheme.primaryContainer,unselectedIconColor=MaterialTheme.colorScheme.onSurfaceVariant,unselectedTextColor=MaterialTheme.colorScheme.onSurfaceVariant),icon={Icon(painterResource(when(key){"home"->R.drawable.nav_home;"records"->R.drawable.nav_records;"reports"->R.drawable.nav_reports;else->R.drawable.nav_settings}),contentDescription=null,modifier=Modifier.size(24.dp))},label={Text(label,maxLines=1,style=MaterialTheme.typography.labelSmall)})
                 }
             }
         }
