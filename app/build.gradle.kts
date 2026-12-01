@@ -12,11 +12,19 @@ if (pilotRequested) {
     val json = groovy.json.JsonSlurper().parse(config) as Map<*, *>
     val project = json["project_info"] as? Map<*, *>
     val clients = json["client"] as? List<*>
-    require(project?.get("project_id") == "appcore-2026" && clients.orEmpty().any { entry ->
-        val info = (entry as? Map<*, *>)?.get("client_info") as? Map<*, *>
+    val matchingClients = clients.orEmpty().mapNotNull { it as? Map<*, *> }.filter { entry ->
+        val info = entry["client_info"] as? Map<*, *>
         val androidInfo = info?.get("android_client_info") as? Map<*, *>
         androidInfo?.get("package_name") == "com.hatchtracker.app"
-    }) { "Firebase configuration must belong to AppCore and HatchTracker Android" }
+    }
+    require(project?.get("project_id") == "appcore-2026" &&
+        project["project_number"].toString() == "316863421809" &&
+        matchingClients.size == 1 &&
+        (matchingClients.single()["client_info"] as? Map<*, *>)?.get("mobilesdk_app_id") ==
+            "1:316863421809:android:8cf0f94e76cdba984f2ad0"
+    ) { "Firebase configuration must match the registered AppCore HatchTracker Android app" }
+    // Google identity requests use the external HatchTracker Web OAuth client in
+    // GoogleAccountSession; the external client is not expected in this JSON.
     apply(plugin = "com.google.gms.google-services")
 }
 android {
