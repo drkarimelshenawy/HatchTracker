@@ -25,7 +25,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
 @Composable fun CatalogLinks(ar:Boolean,open:(CatalogKind)->Unit){
     CatalogKind.entries.forEach{k->OutlinedButton(onClick={open(k)},modifier=Modifier.fillMaxWidth()){Text(kindLabel(k,ar))}}
 }
-@Composable fun WorkspaceUI(store:WorkspaceStore,ar:Boolean,page:String,kind:CatalogKind?,back:()->Unit,error:(String)->Unit,editingChanged:(Boolean)->Unit={}){
+@Composable fun WorkspaceUI(store:WorkspaceStore,ar:Boolean,page:String,kind:CatalogKind?,back:()->Unit,error:(String)->Unit,editingChanged:(Boolean)->Unit={},navigate:(String)->Unit={}){
     fun tr(a:String,b:String)=if(ar)a else b
     var w by remember(store){mutableStateOf<Workspace?>(null)}
     var loadError by remember(store){mutableStateOf(false)}
@@ -35,7 +35,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var newDate by remember{mutableStateOf(LocalDate.now())}
     var editorGeneration by remember{mutableIntStateOf(0)}
     var activeCatalog by remember{mutableStateOf<CatalogKind?>(null)}
-    var from by remember(page){mutableStateOf(LocalDate.now().withDayOfMonth(1).toString())}
+    var from by remember(page){mutableStateOf((if(page=="records")LocalDate.now() else LocalDate.now().withDayOfMonth(1)).toString())}
     var to by remember(page){mutableStateOf(LocalDate.now().toString())}
     var filterCustomer by remember{mutableStateOf("")}
     var filterProduct by remember{mutableStateOf("")}
@@ -140,6 +140,11 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         page!="records"||search.isBlank()||r.notes.contains(search,true)||r.number.toString()==search.trim()||value.items.any{it.id in listOf(r.customerId,r.methodId)&&it.name.contains(search,true)}
     }
     Text(when(page){"records"->tr("السجلات","Records");"reports"->tr("التقارير","Reports");else->tr("نظرة عامة","Overview")},style=MaterialTheme.typography.headlineMedium)
+    if(page=="home"){
+        Button(onClick={newDate=LocalDate.now();newRecord=true},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(tr("تسجيل Hatch جديد","New hatch"))}
+        OutlinedButton(onClick={navigate("records")},modifier=Modifier.fillMaxWidth()){Text(tr("سجلات اليوم","Today's records"))}
+        OutlinedButton(onClick={navigate("reports")},modifier=Modifier.fillMaxWidth()){Text(tr("مركز التقارير","Reports center"))}
+    }
     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
         TextButton(onClick={from=LocalDate.now().toString();to=from}){Text(tr("اليوم","Today"))}
         TextButton(onClick={from=LocalDate.now().minusDays(1).toString();to=from}){Text(tr("أمس","Yesterday"))}
@@ -161,8 +166,8 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             }
         }
     }
-    DateField(tr("من","From"),from,{from=it})
-    DateField(tr("إلى","To"),to,{to=it})
+    DateField(tr("من","From"),from,{from=it},ar)
+    DateField(tr("إلى","To"),to,{to=it},ar)
     if(page=="records"){
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
             TextButton(onClick={runCatching{LocalDate.parse(from).minusDays(1)}.getOrNull()?.let{from=it.toString();to=from}}){Text(tr("اليوم السابق","Previous day"))}
@@ -186,7 +191,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             value.items.filter{it.kind==CatalogKind.PRODUCT}.forEach{item->Text(item.name+": "+(totals.consumption[item.id]?:BigDecimal.ZERO).toPlainString()+" "+item.unit)}
         }
     }
-    if(page!="reports")Button(onClick={newDate=LocalDate.now();newRecord=true},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل Hatch جديد","New hatch"))}
+    if(page=="records")Button(onClick={newDate=runCatching{LocalDate.parse(to)}.getOrDefault(LocalDate.now());newRecord=true},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل Hatch جديد","New hatch"))}
     if(page=="home"){
         DashboardStorageStatus(ar)
         CatalogLinks(ar){activeCatalog=it}
@@ -277,7 +282,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var notes by remember(old){mutableStateOf(old?.notes.orEmpty())}
     val amounts=remember(old){mutableStateMapOf<String,String>().apply{old?.consumption?.forEach{(id,n)->put(id,n.toPlainString())}}}
     Text(tr("تسجيل Hatch","Hatch record"),style=MaterialTheme.typography.headlineSmall)
-    DateField(tr("التاريخ","Day"),day,{day=it;runCatching{LocalDate.parse(it)}.getOrNull()?.let{d->number=if(old?.day==d)old.number.toString() else w.nextNumber(d).toString()}})
+    DateField(tr("التاريخ","Day"),day,{day=it;runCatching{LocalDate.parse(it)}.getOrNull()?.let{d->number=if(old?.day==d)old.number.toString() else w.nextNumber(d).toString()}},ar)
     OutlinedTextField(number,{number=it},label={Text(tr("رقم الهاتش","Hatch No."))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
     SelectItem(tr("العميل","Customer"),w.items.filter{it.kind==CatalogKind.CUSTOMER&&(!it.archived||it.id==customer)},customer,{customer=it},tr("اختر","Choose"))
     QuickAdd(tr("إضافة عميل","Add customer"),CatalogKind.CUSTOMER,busy,ar,addItem,{customer=it})
@@ -299,7 +304,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun DateField(label:String,value:String,change:(String)->Unit){
+@Composable private fun DateField(label:String,value:String,change:(String)->Unit,ar:Boolean){
     var open by remember{mutableStateOf(false)}
     OutlinedButton(onClick={open=true},modifier=Modifier.fillMaxWidth()){Text(label+": "+value)}
     if(open){
@@ -307,7 +312,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         val state=rememberDatePickerState(initialSelectedDateMillis=d.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli())
         DatePickerDialog(onDismissRequest={open=false},confirmButton={TextButton(enabled=state.selectedDateMillis!=null,onClick={
             state.selectedDateMillis?.let{change(java.time.Instant.ofEpochMilli(it).atOffset(java.time.ZoneOffset.UTC).toLocalDate().toString())};open=false
-        }){Text("OK")}},dismissButton={TextButton(onClick={open=false}){Text("×")}}){DatePicker(state=state)}
+        }){Text(if(ar)"تأكيد" else "Confirm")}},dismissButton={TextButton(onClick={open=false}){Text(if(ar)"إلغاء" else "Cancel")}}){DatePicker(state=state)}
     }
 }
 @Composable private fun QuickAdd(label:String,kind:CatalogKind,busy:Boolean,ar:Boolean,add:(CatalogItem,(String)->Unit)->Unit,selected:(String)->Unit){

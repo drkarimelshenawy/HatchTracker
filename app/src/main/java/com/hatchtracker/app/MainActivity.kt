@@ -23,6 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
+import android.os.LocaleList
+import java.util.Locale
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import java.util.UUID
@@ -64,7 +68,9 @@ class MainActivity : ComponentActivity() {
                 onBackground = Color(0xFF102B3B), onSurface = Color(0xFF102B3B),
                 onSurfaceVariant = Color(0xFF4B5B65), outline = Color(0xFF788691)
             )
-            CompositionLocalProvider(LocalLayoutDirection provides if (p.arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+            val systemConfig=LocalConfiguration.current
+            val localized=remember(systemConfig,p.arabic){Configuration(systemConfig).apply{setLocales(LocaleList(Locale.forLanguageTag(if(p.arabic)"ar-EG" else "en-US")));setLayoutDirection(locales[0])}}
+            CompositionLocalProvider(LocalConfiguration provides localized,LocalLayoutDirection provides if (p.arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                 MaterialTheme(colorScheme = colors) {
                     Surface(Modifier.fillMaxSize(), color = colors.background) {
                         FoundationScreen(p, ::save, store, { error = it })
@@ -108,8 +114,8 @@ class MainActivity : ComponentActivity() {
             verticalArrangement=Arrangement.spacedBy(14.dp)) {
             val kind=directory
             if(kind!=null) {
-                TextButton(onClick={directory=null}) { Text(tr("رجوع","Back")) }
-                WorkspaceUI(workspaceStore,p.arabic,"catalog",kind,{directory=null},error)
+                TextButton(enabled=!editingWorkspace,onClick={directory=null}) { Text(tr("رجوع","Back")) }
+                WorkspaceUI(workspaceStore,p.arabic,"catalog",kind,{directory=null},error,{editingWorkspace=it})
             } else if(!p.completed) {
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                     Text("${p.step+1} / 6")
@@ -125,7 +131,14 @@ class MainActivity : ComponentActivity() {
                     4 -> { Heading(tr("جهّز بيئة عملك","Set up your workspace"))
                         Text(tr("يمكنك إعداد بياناتك الآن أو لاحقًا","Set up your data now or later"))
                         CatalogLinks(p.arabic){directory=it} }
-                    5 -> { Heading(tr("أنت جاهز!","You're ready!")); Text(tr("ابدأ العمل الآن","Start using HatchTracker")) }
+                    5 -> { Heading(tr("أنت جاهز!","You're ready!")); Text(tr("ابدأ العمل الآن","Start using HatchTracker"))
+                        OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                            Text(tr("اللغة","Language")+": "+if(p.arabic)"العربية" else "English")
+                            Text(tr("المظهر","Appearance")+": "+when(p.appearance){Appearance.DARK->tr("داكن","Dark");Appearance.LIGHT->tr("فاتح","Light");Appearance.SYSTEM->tr("النظام","System")})
+                            Text("Excel: "+if(p.excel.target==StorageTarget.LOCAL)tr("محلي","Local") else tr("مزود الملفات","Document provider"))
+                            Text(tr("المرفقات","Attachments")+": "+if(p.attachments.target==StorageTarget.LOCAL)tr("محلي","Local") else tr("مزود الملفات","Document provider"))
+                        }}
+                    }
                 }
                 Button(onClick={save(p.advance())},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)) {
                     Text(when(p.step){0->tr("ابدأ الآن","Get started");5->tr("الدخول إلى التطبيق","Open application");else->tr("التالي","Next")})
@@ -178,7 +191,7 @@ class MainActivity : ComponentActivity() {
                     "about" -> {
                         BrandLogo()
                         Heading("HatchTracker")
-                        Text("Version ${BuildConfig.VERSION_NAME}")
+                        Text(tr("الإصدار","Version")+" "+BuildConfig.VERSION_NAME)
                         Text(tr("إدارة عمليات تحصين الدواجن وتنظيم البيانات والسجلات.","Poultry vaccination management."))
                         HorizontalDivider()
                         Text("Developed by K.A")
@@ -195,7 +208,7 @@ class MainActivity : ComponentActivity() {
                         MaintenanceBanner(p.arabic)
                         BulletinBanner(p.arabic)
                         if(workingPage=="home"&&!editingWorkspace){BrandLogo();Heading("HatchTracker")}
-                        WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error,{editingWorkspace=it})
+                        WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error,{editingWorkspace=it},{workingPage=it})
 
                     }
                 }
@@ -237,7 +250,11 @@ class MainActivity : ComponentActivity() {
                 Text(if(kind==StorageKind.EXCEL)tr("ملفات Excel","Excel files") else tr("الصور والمرفقات","Photos and attachments"))
                 Option(tr("محلي","Local"),s.target==StorageTarget.LOCAL){save(p.withStorage(kind,StorageChoice()))}
                 Option(tr("مجلد Google Drive / مزود الملفات","Google Drive / document provider"),s.target==StorageTarget.DRIVE){choose(kind)}
-                if(s.target==StorageTarget.DRIVE) Text(tr("تم حفظ اختيار المجلد؛ المزامنة السحابية غير مؤكدة.","Folder selected; cloud sync is not confirmed."),style=MaterialTheme.typography.bodySmall)
+                if(s.target==StorageTarget.DRIVE) {
+                    val authority=runCatching{Uri.parse(s.treeUri.orEmpty()).authority}.getOrNull()
+                    Text(if(authority=="com.google.android.apps.docs.storage")"Google Drive" else tr("مزود ملفات Android","Android document provider"),style=MaterialTheme.typography.bodySmall)
+                    Text(tr("تم حفظ اختيار المجلد؛ المزامنة السحابية غير مؤكدة.","Folder selected; cloud sync is not confirmed."),style=MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }

@@ -23,7 +23,7 @@ import kotlinx.coroutines.withContext
     val scope=rememberCoroutineScope()
     val ctx=LocalContext.current
     val media=remember{ProfileMedia(ctx)}
-    var selecting by remember{mutableStateOf("logo")}
+    var selecting by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("logo")}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null){val target=selecting;saving=true;scope.launch{try{val id=withContext(Dispatchers.IO){media.stage(uri)};draft=if(target=="logo")draft.copy(companyLogo=id) else draft.copy(profilePhoto=id);saved=false}catch(e:Exception){error(e.localizedMessage?:"Image selection failed")}finally{saving=false}}}
     }
