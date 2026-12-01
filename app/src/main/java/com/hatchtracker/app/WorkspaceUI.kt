@@ -60,6 +60,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     if(value==null){Text(if(loadError)tr("تعذر قراءة البيانات؛ لم يتم تعديلها.","Could not read data; no changes made.") else tr("جارٍ القراءة","Loading"));return}
     var exportBytes by remember{mutableStateOf<ByteArray?>(null)}
     var exportMessage by remember{mutableStateOf("")}
+    var options by remember{mutableStateOf(ReportOptions())}
     var pdfBytes by remember{mutableStateOf<ByteArray?>(null)}
     val pdfPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
         val bytes=pdfBytes;pdfBytes=null
@@ -170,8 +171,15 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         }
     }
     if(page=="reports"){
-        Button(enabled=!busy,onClick={busy=true;scope.launch{try{exportBytes=withContext(Dispatchers.Default){Workbook.make(value,rows,true)};export.launch("HatchTracker-Report-"+from+"-"+to+".xlsx")}catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تصدير تقرير Excel","Export Excel report"))}
-        Button(enabled=!busy,onClick={busy=true;scope.launch{try{pdfBytes=withContext(Dispatchers.Default){PdfReport.make(value,rows,from,to,ar)};pdfPicker.launch("HatchTracker-Report-"+from+"-"+to+".pdf")}catch(e:Exception){error(e.localizedMessage?:"PDF generation failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تصدير تقرير PDF","Export PDF report"))}
+        OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+            Text(tr("تخصيص التقرير","Report options"),style=MaterialTheme.typography.titleMedium)
+            ReportToggle(tr("الملف المهني","Professional identity"),options.identity){options=options.copy(identity=it)}
+            ReportToggle(tr("تقرير تفصيلي","Detailed report"),options.detailed){options=options.copy(detailed=it)}
+            ReportToggle(tr("الملاحظات","Notes"),options.notes){options=options.copy(notes=it)}
+            ReportToggle(tr("مراجع المرفقات","Attachment references"),options.attachmentReferences){options=options.copy(attachmentReferences=it)}
+        }}
+        Button(enabled=!busy,onClick={busy=true;scope.launch{try{exportBytes=withContext(Dispatchers.Default){Workbook.make(value,rows,true,options,from+" — "+to)};export.launch("HatchTracker-Report-"+from+"-"+to+".xlsx")}catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تصدير تقرير Excel","Export Excel report"))}
+        Button(enabled=!busy,onClick={busy=true;scope.launch{try{pdfBytes=withContext(Dispatchers.Default){PdfReport.make(value,rows,from,to,ar,options)};pdfPicker.launch("HatchTracker-Report-"+from+"-"+to+".pdf")}catch(e:Exception){error(e.localizedMessage?:"PDF generation failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تصدير تقرير PDF","Export PDF report"))}
         if(exportMessage.isNotEmpty())Text(exportMessage)
     }
     deleting?.let{r->AlertDialog(onDismissRequest={deleting=null},title={Text(tr("حذف السجل؟","Delete record?"))},text={Text(r.day.toString()+" · Hatch "+r.number)},confirmButton={TextButton(enabled=!busy,onClick={persist(value.copy(records=value.records.filterNot{it.id==r.id},attachments=value.attachments.filterNot{it.recordId==r.id})){deleting=null}}){Text(tr("حذف","Delete"))}},dismissButton={TextButton(onClick={deleting=null}){Text(tr("إلغاء","Cancel"))}})}
@@ -260,3 +268,5 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         add(CatalogItem(Workspace.newId(),kind,name.trim())){id->selected(id);open=false}
     }){Text(if(ar)"حفظ" else "Save")}},dismissButton={TextButton(enabled=!busy,onClick={open=false}){Text(if(ar)"إلغاء" else "Cancel")}})
 }
+
+@Composable private fun ReportToggle(label:String,checked:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(checked=checked,onCheckedChange=change);Text(label)}}

@@ -33,7 +33,7 @@ object Workbook {
         }else ""
         return "<worksheet xmlns=\"$NS\"><sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><cols><col min=\"1\" max=\"$width\" width=\"23\" customWidth=\"1\"/></cols><sheetData>$body$total</sheetData><autoFilter ref=\"A1:${col(width-1)}${s.rows.size.coerceAtLeast(1)}\"/><pageMargins left=\"0.3\" right=\"0.3\" top=\"0.5\" bottom=\"0.5\" header=\"0.2\" footer=\"0.2\"/><pageSetup paperSize=\"9\" orientation=\"landscape\"/></worksheet>"
     }
-    fun make(w:Workspace,rows:List<Hatch> = w.records,report:Boolean=false):ByteArray{
+    fun make(w:Workspace,rows:List<Hatch> = w.records,report:Boolean=false,options:ReportOptions=ReportOptions(),period:String=""):ByteArray{
         val products=w.items.filter{it.kind==CatalogKind.PRODUCT}
         val productIds=Workspace.originalProducts.indices.map{"product-"+(it+1)}
         val ordered=productIds.map{id->products.first{it.id==id}}+products.filter{it.id !in productIds}
@@ -45,7 +45,16 @@ object Workbook {
         val totals=w.summarize(rows)
         val summary=listOf(listOf("Metric","Value","Unit"),listOf("Birds",totals.birds,"birds"),listOf("Hatches",totals.hatches,""),listOf("Customers",totals.customers,""),listOf("Work days",totals.days,""))+
             ordered.map{listOf(it.name,totals.consumption[it.id]?:BigDecimal.ZERO,it.unit)}
-        val sheets=if(report)listOf(Sheet("Records",records,(listOf(3)+(5 until 5+ordered.size)).toSet()),Sheet("Summary",summary))
+        val sheets=if(report){
+            val reportRecords=records.map{row->row.take(5+ordered.size)+(if(options.notes) listOf(row[5+ordered.size]) else emptyList())}
+            val customerSummary=listOf(listOf("Customer","Birds","Hatches","Work days"))+rows.groupBy{it.customerId}.map{(id,group)->val t=w.summarize(group);listOf(names[id],t.birds,t.hatches,t.days)}
+            val cover=listOf(listOf("HatchTracker — Vaccination report","Value"),listOf("Period",period))+
+                (if(options.identity)listOf(listOf("Company",w.profile.company),listOf("Engineer",w.profile.engineer),listOf("Job",w.profile.job)) else emptyList())
+            val refs=listOf(listOf("Record ID","Day","Hatch","Attachment","Relative Path"))+w.attachments.filter{a->rows.any{it.id==a.recordId}}.map{a->val r=rows.first{it.id==a.recordId};listOf(a.recordId,r.day.toString(),r.number,a.name,a.relativePath)}
+            listOf(Sheet("Report",cover),Sheet("Summary",summary),Sheet("Customer totals",customerSummary))+
+                (if(options.detailed)listOf(Sheet("Records",reportRecords,(listOf(3)+(5 until 5+ordered.size)).toSet())) else emptyList())+
+                (if(options.attachmentReferences)listOf(Sheet("Attachments",refs)) else emptyList())
+        }
         else listOf(Sheet("Records",records),Sheet("Customers",catalogue(CatalogKind.CUSTOMER)),Sheet("Products",catalogue(CatalogKind.PRODUCT)),Sheet("Methods",catalogue(CatalogKind.METHOD)),Sheet("Profile",listOf(listOf("Key","Value"),listOf("Engineer",w.profile.engineer),listOf("Job",w.profile.job),listOf("Company",w.profile.company),listOf("Phone",w.profile.phone),listOf("Email",w.profile.email),listOf("Address",w.profile.address))),Sheet("Settings",listOf(listOf("Key","Value"),listOf("Schema",1))),Sheet("Attachments",listOf(listOf("Attachment ID","Record ID","Relative Path","MIME","SHA256","Size","Name"))+w.attachments.filter{a->w.records.any{it.id==a.recordId}}.map{a->listOf(a.id,a.recordId,a.relativePath,a.mime,a.sha256,a.size,a.name)}),Sheet("Summary",summary),Sheet("_Recovery",listOf(listOf("HatchTracker portable recovery v1"))+java.util.Base64.getEncoder().encodeToString(WorkspaceCodec.encode(w,true)).chunked(24000).map{listOf(it)},hidden=true))
         val out=ByteArrayOutputStream()
         ZipOutputStream(out).use{z->
