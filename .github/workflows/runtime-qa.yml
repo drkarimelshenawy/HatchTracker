@@ -1,11 +1,9 @@
 name: Android isolated runtime and visual QA
 on:
-  push:
-    branches: ['feat/initial-foundation']
-    paths:
-      - 'app/src/androidTest/**'
-      - '.github/workflows/runtime-qa.yml'
   workflow_dispatch:
+concurrency:
+  group: hatchtracker-runtime-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

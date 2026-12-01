@@ -52,7 +52,7 @@ object AppCoreInstallation {
         (Build.VERSION.SDK_INT<33||ContextCompat.checkSelfPermission(c,Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)
     fun status(c:Context)=prefs(c).getString("registration","").orEmpty()
     fun notificationStatus(c:Context)=prefs(c).getString("push","").orEmpty()
-    fun setConsent(c:Context,value:Boolean){
+    @Synchronized fun setConsent(c:Context,value:Boolean){
         check(prefs(c).edit().putBoolean("notifications",value).commit())
         if(!value)c.getSystemService(NotificationManager::class.java).cancelAll()
         refresh(c,true)
@@ -104,10 +104,12 @@ object AppCoreInstallation {
                         p.edit().putString("push","accepted").apply()
                     }else{
                         messaging.isAutoInitEnabled=false
-                        if(old>0||p.getString("push","").orEmpty().isNotBlank()){
+                        if(old>0||p.getString("push","").orEmpty() in setOf("accepted","pending")){
                             Tasks.await(messaging.unsubscribeFromTopic(topic+"_all"),20,TimeUnit.SECONDS)
                             Tasks.await(messaging.unsubscribeFromTopic(topic+"_v"+BuildConfig.VERSION_CODE),20,TimeUnit.SECONDS)
                             Tasks.await(push.delete(),20,TimeUnit.SECONDS)
+                            // Disable auto-init first; invalidate the old token after removing the opt-in subscription.
+                            Tasks.await(messaging.deleteToken(),20,TimeUnit.SECONDS)
                         }
                         p.edit().remove("subscribedVersion").putString("push","disabled").apply()
                     }
@@ -134,7 +136,8 @@ object AppCoreInstallation {
         createChannel(c)
         val open=PendingIntent.getActivity(c,id.hashCode(),Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n=NotificationCompat.Builder(c,channel).setSmallIcon(R.drawable.ht_notification).setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setAutoCancel(true).setContentIntent(open).build()
-        try{NotificationManagerCompat.from(c).notify(id.hashCode(),n)}catch(_:SecurityException){}
+        // Consent can change while validating or journaling a message.
+        if(enabled(c))try{NotificationManagerCompat.from(c).notify(id.hashCode(),n)}catch(_:SecurityException){}
     }
 }
 class HatchMessagingService:FirebaseMessagingService(){
