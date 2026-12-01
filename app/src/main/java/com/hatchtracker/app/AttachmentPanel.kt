@@ -1,0 +1,89 @@
+package com.hatchtracker.app
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+
+@Composable fun AttachmentPanel(w:Workspace,r:Hatch,ar:Boolean,busy:Boolean,save:(Workspace)->Unit,back:()->Unit,error:(String)->Unit){
+    fun tr(a:String,b:String)=if(ar)a else b
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val engine=remember{AttachmentStore(context)}
+    var running by remember{mutableStateOf(false)}
+    var remove by remember{mutableStateOf<Attachment?>(null)}
+    var capturePath by rememberSaveable{mutableStateOf("")}
+    var status by remember{mutableStateOf("")}
+    fun stage(uris:List<Uri>){
+        if(uris.isEmpty()||running||busy)return
+        running=true
+        scope.launch{try{
+            val staged=withContext(Dispatchers.IO){uris.map{engine.stage(it,r)}}
+            save(w.copy(attachments=w.attachments+staged))
+        }catch(e:Exception){error(e.localizedMessage?:"Attachment staging failed")}finally{running=false}}
+    }
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){stage(it)}
+    val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){ok->
+        if(ok&&capturePath.isNotBlank()){
+            val f=File(context.cacheDir,"camera/"+capturePath)
+            stage(listOf(FileProvider.getUriForFile(context,context.packageName+".files",f)))
+        }
+        capturePath=""
+    }
+    Text(tr("مرفقات الهاتش","Hatch attachments")+" "+r.number,style=MaterialTheme.typography.titleLarge)
+    Text(tr("الملفات تحفظ محليًا أولًا. حذف المرجع لا يحذف الملف الأصلي.","Files are staged locally first. Removing a reference does not delete the original file."))
+    Button(enabled=!busy&&!running,onClick={picker.launch(arrayOf("image/*","application/pdf"))},modifier=Modifier.fillMaxWidth()){Text(tr("اختيار صور أو PDF","Select images or PDF"))}
+    OutlinedButton(enabled=!busy&&!running,onClick={
+        try{val dir=File(context.cacheDir,"camera");check(dir.isDirectory||dir.mkdirs());capturePath=UUID.randomUUID().toString()+".jpg";val f=File(dir,capturePath);camera.launch(FileProvider.getUriForFile(context,context.packageName+".files",f))}
+        catch(e:Exception){error(e.localizedMessage?:"Camera unavailable")}
+    },modifier=Modifier.fillMaxWidth()){Text(tr("التقاط صورة كاملة","Capture full image"))}
+    val tree=LocalStore(context).read().attachments.treeUri
+    val rows=w.attachments.filter{it.recordId==r.id}
+    if(tree!=null)OutlinedButton(enabled=!busy&&!running&&rows.any{it.verifiedTree!=tree},onClick={
+        running=true;status=""
+        scope.launch{try{
+            val synced=withContext(Dispatchers.IO){rows.map{if(it.verifiedTree==tree)it else engine.sync(it,Uri.parse(tree))}}
+            val byId=synced.associateBy{it.id}
+            save(w.copy(attachments=w.attachments.map{byId[it.id]?:it}))
+            status=tr("تم التحقق من قراءة الملفات لدى المزود؛ الرفع السحابي غير مؤكد.","Provider readback verified; cloud upload not confirmed.")
+        }catch(e:Exception){error(e.localizedMessage?:"Sync pending")}finally{running=false}}
+    },modifier=Modifier.fillMaxWidth()){Text(tr("حفظ المرفقات لدى المزود / إعادة المحاولة","Save attachments to provider / retry"))}
+    rows.forEach{a->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+        Text(a.name)
+        Text(if(tree!=null&&a.verifiedTree==tree)tr("تحقق المزود","Provider verified") else if(tree!=null)tr("محلي — معلق","Local — pending") else tr("محلي","Local"))
+        Row{
+            TextButton(enabled=!running,onClick={
+                running=true;scope.launch{try{
+                    val f=withContext(Dispatchers.IO){engine.verified(a)}
+                    val uri=FileProvider.getUriForFile(context,context.packageName+".files",f)
+                    val i=Intent(Intent.ACTION_VIEW).setDataAndType(uri,a.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    context.startActivity(i)
+                }catch(e:Exception){error(e.localizedMessage?:"No viewer")}finally{running=false}}
+            }){Text(tr("فتح","Open"))}
+            TextButton(enabled=!running,onClick={
+                running=true;scope.launch{try{
+                    val f=withContext(Dispatchers.IO){engine.verified(a)}
+                    val uri=FileProvider.getUriForFile(context,context.packageName+".files",f)
+                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(a.mime).putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),null))
+                }catch(e:Exception){error(e.localizedMessage?:"Share failed")}finally{running=false}}
+            }){Text(tr("مشاركة","Share"))}
+            TextButton(enabled=!busy&&!running,onClick={remove=a}){Text(tr("إزالة","Remove"))}
+        }
+    }}}
+    if(status.isNotEmpty())Text(status)
+    if(running)LinearProgressIndicator(Modifier.fillMaxWidth())
+    TextButton(enabled=!busy&&!running,onClick=back){Text(tr("رجوع","Back"))}
+    remove?.let{a->AlertDialog(onDismissRequest={remove=null},title={Text(tr("إزالة مرجع المرفق؟","Remove attachment reference?"))},text={Text(a.name)},confirmButton={TextButton(onClick={save(w.copy(attachments=w.attachments.filterNot{it.id==a.id}));remove=null}){Text(tr("إزالة","Remove"))}},dismissButton={TextButton(onClick={remove=null}){Text(tr("إلغاء","Cancel"))}})}
+}

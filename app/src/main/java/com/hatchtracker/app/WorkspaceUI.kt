@@ -40,6 +40,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var filterProduct by remember{mutableStateOf("")}
     var filterMethod by remember{mutableStateOf("")}
     var deleting by remember{mutableStateOf<Hatch?>(null)}
+    var attaching by remember{mutableStateOf<Hatch?>(null)}
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
     LaunchedEffect(store){try{w=withContext(Dispatchers.IO){store.read()}}catch(e:Exception){loadError=true;error(e.localizedMessage?:"Read failed")}}
@@ -53,6 +54,14 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     if(value==null){Text(if(loadError)tr("تعذر قراءة البيانات؛ لم يتم تعديلها.","Could not read data; no changes made.") else tr("جارٍ القراءة","Loading"));return}
     var exportBytes by remember{mutableStateOf<ByteArray?>(null)}
     var exportMessage by remember{mutableStateOf("")}
+    var pdfBytes by remember{mutableStateOf<ByteArray?>(null)}
+    val pdfPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
+        val bytes=pdfBytes;pdfBytes=null
+        if(uri!=null&&bytes!=null){busy=true;scope.launch{try{withContext(Dispatchers.IO){
+            (context.contentResolver.openOutputStream(uri,"wt")?:throw java.io.IOException("No stream")).use{it.write(bytes);it.flush()}
+            check((context.contentResolver.openInputStream(uri)?:throw java.io.IOException("No readback")).use{it.readBytes()}.contentEquals(bytes)){"PDF readback mismatch"}
+        };exportMessage=tr("تم حفظ PDF والتحقق من القراءة","PDF saved and read back")}catch(e:Exception){error(e.localizedMessage?:"PDF export failed")}finally{busy=false}}}
+    }
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")){uri->
         val bytes=exportBytes;exportBytes=null
         if(uri!=null&&bytes!=null){busy=true;scope.launch{try{
@@ -64,6 +73,10 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             }
             exportMessage=tr("تم حفظ التقرير لدى مزود الملفات والتحقق من القراءة؛ الرفع السحابي غير مؤكد.","Report saved and read back; cloud upload not confirmed.")
         }catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}}
+    }
+    if(attaching!=null){
+        AttachmentPanel(value,attaching!!,ar,busy,{updated->persist(updated)},{attaching=null},error)
+        return
     }
     if(kind!=null||activeCatalog!=null){
         val k=kind?:activeCatalog!!
@@ -85,6 +98,13 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         TextButton(onClick={from=LocalDate.now().minusDays(1).toString();to=from}){Text(tr("أمس","Yesterday"))}
         TextButton(onClick={from=LocalDate.now().withDayOfMonth(1).toString();to=LocalDate.now().toString()}){Text(tr("الشهر","Month"))}
     }
+    if(page=="reports"){
+        Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+            TextButton(onClick={val d=LocalDate.now();from=d.with(java.time.DayOfWeek.MONDAY).toString();to=d.toString()}){Text(tr("الأسبوع","Week"))}
+            TextButton(onClick={val d=LocalDate.now();from=d.withDayOfYear(1).toString();to=d.toString()}){Text(tr("السنة","Year"))}
+            TextButton(onClick={from=value.records.minOfOrNull{it.day}?.toString()?:LocalDate.now().toString();to=value.records.maxOfOrNull{it.day}?.toString()?:LocalDate.now().toString()}){Text(tr("الكل","All time"))}
+        }
+    }
     OutlinedTextField(from,{from=it},label={Text(tr("من YYYY-MM-DD","From YYYY-MM-DD"))},singleLine=true,modifier=Modifier.fillMaxWidth())
     OutlinedTextField(to,{to=it},label={Text(tr("إلى YYYY-MM-DD","To YYYY-MM-DD"))},singleLine=true,modifier=Modifier.fillMaxWidth())
     if(page!="home"){
@@ -105,7 +125,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     }
     if(page!="reports")Button(onClick={newDate=LocalDate.now();newRecord=true},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل Hatch جديد","New hatch"))}
     if(page=="home"){
-        Text(tr("الحفظ الحالي: نسخة محلية؛ ربط ملف البيانات الأساسي لم يكتمل.","Current save: local snapshot; primary workbook binding not complete."))
+        Text(tr("السجلات محفوظة محليًا. حالة ملف Excel من الإعدادات.","Records saved locally. Workbook status is in Settings."))
         CatalogLinks(ar){activeCatalog=it}
     }
     if(page=="records"){
@@ -115,15 +135,17 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             group.forEach{r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                 Text("Hatch "+r.number+" · "+(names[r.customerId]?:r.customerId))
                 Text(r.birds.toString()+" · "+(names[r.methodId]?:r.methodId))
+                TextButton(onClick={attaching=r}){Text(tr("المرفقات","Attachments")+" ("+value.attachments.count{it.recordId==r.id}+")")}
                 Row{TextButton(onClick={edit=r}){Text(tr("تعديل","Edit"))};TextButton(onClick={deleting=r}){Text(tr("حذف","Delete"))}}
             }}}
         }
     }
     if(page=="reports"){
         Button(enabled=!busy,onClick={busy=true;scope.launch{try{exportBytes=withContext(Dispatchers.Default){Workbook.make(value,rows,true)};export.launch("HatchTracker-Report-"+from+"-"+to+".xlsx")}catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تصدير تقرير Excel","Export Excel report"))}
+        Button(enabled=!busy,onClick={busy=true;scope.launch{try{pdfBytes=withContext(Dispatchers.Default){PdfReport.make(value,rows,from,to,ar)};pdfPicker.launch("HatchTracker-Report-"+from+"-"+to+".pdf")}catch(e:Exception){error(e.localizedMessage?:"PDF generation failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تصدير تقرير PDF","Export PDF report"))}
         if(exportMessage.isNotEmpty())Text(exportMessage)
     }
-    deleting?.let{r->AlertDialog(onDismissRequest={deleting=null},title={Text(tr("حذف السجل؟","Delete record?"))},text={Text(r.day.toString()+" · Hatch "+r.number)},confirmButton={TextButton(enabled=!busy,onClick={persist(value.copy(records=value.records.filterNot{it.id==r.id})){deleting=null}}){Text(tr("حذف","Delete"))}},dismissButton={TextButton(onClick={deleting=null}){Text(tr("إلغاء","Cancel"))}})}
+    deleting?.let{r->AlertDialog(onDismissRequest={deleting=null},title={Text(tr("حذف السجل؟","Delete record?"))},text={Text(r.day.toString()+" · Hatch "+r.number)},confirmButton={TextButton(enabled=!busy,onClick={persist(value.copy(records=value.records.filterNot{it.id==r.id},attachments=value.attachments.filterNot{it.recordId==r.id})){deleting=null}}){Text(tr("حذف","Delete"))}},dismissButton={TextButton(onClick={deleting=null}){Text(tr("إلغاء","Cancel"))}})}
 }
 
 @Composable private fun SelectItem(label:String,items:List<CatalogItem>,selected:String,change:(String)->Unit,empty:String){

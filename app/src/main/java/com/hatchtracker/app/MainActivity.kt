@@ -132,10 +132,15 @@ class MainActivity : ComponentActivity() {
                         CatalogLinks(p.arabic){directory=it}
                         StorageOptions(p,save,::choose)
                         WorkbookSettings(workspaceStore,p.arabic)
+                        LinkRow(tr("الملف التعريفي المهني","Professional profile")){page="profile"}
                         LinkRow(tr("التحقق من التحديثات","Check for updates")){page="updates"}
                         LinkRow(tr("عن التطبيق","About")){page="about"}
                         LinkRow(tr("إعادة الجولة التعريفية","Show introduction again")){save(p.copy(completed=false,step=0));page="home"}
                         TextButton(onClick={page="home"}){Text(tr("رجوع","Back"))}
+                    }
+                    "profile" -> {
+                        ProfilePanel(workspaceStore,p.arabic,error)
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     "about" -> {
                         Heading("HatchTracker")
