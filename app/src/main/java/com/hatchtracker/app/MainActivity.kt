@@ -37,10 +37,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         AppCoreInstallation.refresh(this)
+        RegisteredAccountWorker.enqueue(this)
         SmartStorageWorker.enqueue(this)
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AccountAppAttestation.install()
         val store = LocalStore(this)
         SyncWorker.install(this)
         ScheduledBackup.install(this)

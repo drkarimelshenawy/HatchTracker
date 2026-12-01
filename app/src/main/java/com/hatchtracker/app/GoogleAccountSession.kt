@@ -18,8 +18,6 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -57,38 +55,18 @@ internal object GoogleAccountSession {
         return current(activity)?:error("Verified Google account unavailable")
     }
     suspend fun signOut(c:Context){
+        AccountGatewayConsent.stop(c)
         SmartStoragePrefs.unlink(c)
         if(available())auth(c).signOut()
         CredentialManager.create(c).clearCredentialState(ClearCredentialStateRequest())
     }
-    /** Only activated after the privacy policy and server rules are approved.
-     * The authenticated subject/email must be verified again in Firestore rules. */
-    suspend fun register(c:Context,account:Account){
-        check(BuildConfig.ACCOUNTS_REGISTRY)
-        withContext(Dispatchers.IO){
-            check(current(c)?.uid==account.uid){"Account changed"}
-            val user=auth(c).currentUser?:error("No verified account")
-            val claims=Tasks.await(user.getIdToken(true),20,TimeUnit.SECONDS).claims
-            check(user.uid==account.uid&&claims["email_verified"]==true&&claims["email"]==account.email){"Verified email unavailable"}
-            val verifiedName=(claims["name"] as? String).orEmpty()
-            val db=FirebaseFirestore.getInstance(app(c))
-            val ref=db.collection("registeredAccounts").document("hatchtracker").collection("items").document(account.uid)
-            Tasks.await(db.runTransaction{tx->
-                val before=tx.get(ref)
-                val fields=mutableMapOf<String,Any>("email" to account.email,"displayName" to verifiedName,
-                    "platform" to "android","versionCode" to BuildConfig.VERSION_CODE,"lastSeen" to FieldValue.serverTimestamp())
-                if(!before.exists())fields["firstSeen"]=FieldValue.serverTimestamp()
-                if(before.exists())tx.update(ref,fields) else tx.set(ref,fields)
-                Unit
-            },25,TimeUnit.SECONDS)
-        }
-    }
-    suspend fun deleteRegistration(c:Context,account:Account){
-        check(BuildConfig.ACCOUNTS_REGISTRY)
-        withContext(Dispatchers.IO){
-            check(current(c)?.uid==account.uid){"Account changed"}
-            Tasks.await(FirebaseFirestore.getInstance(app(c)).collection("registeredAccounts").document("hatchtracker").collection("items").document(account.uid).delete(),25,TimeUnit.SECONDS)
-        }
+    /** Token stays in memory, never preferences or request logs. */
+    internal fun identityToken(c:Context,uid:String):String{
+        check(current(c)?.uid==uid)
+        val user=requireNotNull(auth(c).currentUser)
+        val result=Tasks.await(user.getIdToken(true),20,TimeUnit.SECONDS)
+        check(user.uid==uid&&current(c)?.uid==uid&&result.claims["email_verified"]==true)
+        return requireNotNull(result.token).also{check(it.isNotBlank())}
     }
 }
 @Composable internal fun AccountPanel(activity:ComponentActivity,ar:Boolean,onContinue:()->Unit,onboarding:Boolean=true){
@@ -97,51 +75,64 @@ internal object GoogleAccountSession {
     var busy by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
     var confirm by remember{mutableStateOf(false)}
-    var deleteConfirm by remember{mutableStateOf(false)}
-    var registryConfirm by remember{mutableStateOf(false)}
+    var share by remember{mutableStateOf(false)}
+    var consentDialog by remember{mutableStateOf(false)}
+    var state by remember{mutableStateOf("")}
     val scope=rememberCoroutineScope()
-    fun login(){
+    LaunchedEffect(account?.uid){while(true){state=AccountGatewayConsent.state(activity,account?.uid);kotlinx.coroutines.delay(1500)}}
+    fun login(allowReporting:Boolean){
         busy=true;message=""
         scope.launch{try{
+            val before=account?.uid
             val signed=GoogleAccountSession.signIn(activity)
+            if(before!=null&&before!=signed.uid){AccountGatewayConsent.stop(activity);SmartStoragePrefs.unlink(activity)}
             account=signed
             SmartStoragePrefs.allowDiscovery(activity)
             if(BuildConfig.ACCOUNTS_REGISTRY){
-                try{GoogleAccountSession.register(activity,signed)}
-                catch(e:CancellationException){throw e}
-                catch(_:Exception){message=tr("تم تسجيل الدخول. تعذر تحديث بيانات الحساب؛ يمكنك المتابعة.","Signed in. Account details could not be refreshed; you can continue.");return@launch}
+                AccountGatewayConsent.record(activity,signed.uid,allowReporting)
+                if(allowReporting)RegisteredAccountWorker.enqueue(activity)
             }
             onContinue()
         }catch(e:CancellationException){throw e}
         catch(_:GetCredentialCancellationException){message=tr("تم إلغاء تسجيل الدخول.","Sign-in cancelled.")}
-        catch(_:Exception){account=GoogleAccountSession.current(activity);message=tr("تعذر تسجيل الدخول. يمكنك المتابعة محليًا.","Sign-in unavailable. You can continue locally.")}
+        catch(_:Exception){account=GoogleAccountSession.current(activity);message=tr("تعذر تسجيل الدخول. يمكنك المتابعة بدون حساب.","Sign-in unavailable. You can continue without an account.")}
         finally{busy=false}}
     }
-    FormGroup(tr("طريقة الدخول","Sign-in method")){
-        if(account!=null){
-            Text(account!!.name.ifBlank{account!!.email},style=MaterialTheme.typography.titleLarge)
-            Text(account!!.email,modifier=Modifier.fillMaxWidth(),style=MaterialTheme.typography.bodySmall.copy(textDirection=androidx.compose.ui.text.style.TextDirection.Ltr))
+    val notice=tr("إذا وافقت، يُحفظ اسمك وبريدك الموثقان، والمنصة والإصدار وتواريخ الدخول في خدمة الحسابات ويطلع عليها مالك التطبيق فقط. لا تُرسل سجلات العمل أو المرفقات أو محتويات Gmail أو Drive. يمكنك الرفض دون التأثير على استخدام التطبيق.","If you agree, your verified name and email, platform, version and sign-in dates are stored in the account service, visible only to the app owner. Work records, attachments, Gmail and Drive contents are not sent. Declining does not affect app use.")
+    FormGroup(tr("حساب Google","Google account")){
+        val active=account
+        if(active!=null){
+            Text(active.name.ifBlank{active.email},style=MaterialTheme.typography.titleLarge)
+            Text(active.email,modifier=Modifier.fillMaxWidth(),style=MaterialTheme.typography.bodySmall.copy(textDirection=androidx.compose.ui.text.style.TextDirection.Ltr))
             if(onboarding)Button(enabled=!busy,onClick=onContinue,modifier=Modifier.fillMaxWidth()){Text(tr("متابعة","Continue"))}
-            OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{GoogleAccountSession.signOut(activity)}catch(e:CancellationException){throw e}catch(_:Exception){message=tr("تم طلب الخروج؛ تعذر مسح حالة مزود الحساب.","Signed out requested; provider state could not be cleared.")}finally{account=GoogleAccountSession.current(activity);busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل الخروج / تغيير الحساب","Sign out / change account"))}
             if(BuildConfig.ACCOUNTS_REGISTRY&&!onboarding){
-                var privacy by remember{mutableStateOf(false)}
-                TextButton(onClick={privacy=!privacy}){Text(tr("الخصوصية والبيانات","Privacy and data"))}
-                if(privacy){
-                    TextButton(enabled=!busy,onClick={deleteConfirm=true}){Text(tr("حذف بيانات حسابي","Delete my account details"))}
-                    TextButton(enabled=!busy,onClick={registryConfirm=true}){Text(tr("تحديث بيانات الحساب","Refresh account details"))}
-                }
+                val allowed=AccountGatewayConsent.allowed(activity,active.uid)
+                if(!allowed||state=="fresh_consent_required")TextButton(enabled=!busy,onClick={consentDialog=true}){Text(tr("مشاركة بيانات الحساب (اختياري)","Share account details (optional)"))}
+                else TextButton(enabled=!busy,onClick={AccountGatewayConsent.record(activity,active.uid,false);state="declined"}){Text(tr("إيقاف مشاركة بيانات الحساب","Stop sharing account details"))}
             }
+            OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{GoogleAccountSession.signOut(activity)}catch(e:CancellationException){throw e}catch(_:Exception){message=tr("تعذر إكمال تسجيل الخروج.","Sign-out could not be completed.")}finally{account=GoogleAccountSession.current(activity);busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل الخروج / تغيير الحساب","Sign out / change account"))}
         }else{
-            Text(tr("استخدم حساب Google لاقتراح بيانات ملفك المهني، أو تابع بدون حساب.","Use Google to suggest your professional profile, or continue without an account."),style=MaterialTheme.typography.bodyMedium)
-            Button(enabled=!busy&&GoogleAccountSession.available(),onClick={confirm=true},modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل الدخول باستخدام Google","Sign in with Google"))}
+            Text(tr("استخدم حساب Google لإعداد ملفك الشخصي بسهولة، أو تابع بدون حساب.","Use Google to set up your profile easily, or continue without an account."),style=MaterialTheme.typography.bodyMedium)
+            Button(enabled=!busy&&GoogleAccountSession.available(),onClick={share=false;confirm=true},modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل الدخول باستخدام Google","Sign in with Google"))}
             OutlinedButton(enabled=!busy,onClick=onContinue,modifier=Modifier.fillMaxWidth()){Text(tr("المتابعة بدون حساب","Continue without an account"))}
-            if(!GoogleAccountSession.available())Text(tr("تسجيل Google يحتاج إعداد الاتصال المعتمد؛ الوضع المحلي متاح.","Google sign-in requires the approved connection configuration; local mode is available."),style=MaterialTheme.typography.bodySmall)
         }
-        Text(tr("بيانات العمل تبقى على هذا الجهاز. تغيير الحساب لا يبدل مساحة العمل أو يستعيد الملفات تلقائيًا.","Workspace data remains on this device. Switching accounts does not switch workspaces or automatically restore files."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(tr("بيانات عملك محفوظة على جهازك. يمكنك ربط Drive واستعادة النسخ من إعدادات التخزين.","Work data is saved on your device. Connect Drive and restore copies in storage settings."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick={runCatching{activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/drkarimelshenawy/HatchTracker/blob/feat/hatchtracker-1.1.0-compact-storage/docs/PRIVACY.md")))}}){Text(tr("سياسة الخصوصية","Privacy policy"))}
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
     }
-    if(registryConfirm)AlertDialog(onDismissRequest={registryConfirm=false},title={Text(tr("تحديث بيانات الحساب؟","Refresh account details?"))},text={Text(tr("سيتم تحديث اسمك وبريدك وإصدار التطبيق وتاريخ التسجيل في خدمة الحسابات. لن تُرسل سجلات العمل أو المرفقات.","Your name, verified email, app version and registration date are updated in the account service. Work records and attachments are not sent."))},confirmButton={TextButton(enabled=!busy,onClick={registryConfirm=false;val selected=account?:return@TextButton;busy=true;scope.launch{try{GoogleAccountSession.register(activity,selected);message=tr("تم تحديث تسجيل الحساب.","Account registration updated.")}catch(e:CancellationException){throw e}catch(_:Exception){message=tr("تعذر تأكيد تسجيل الحساب.","Account registration unconfirmed.")}finally{busy=false}}}){Text(tr("موافقة وتسجيل","Agree & register"))}},dismissButton={TextButton(onClick={registryConfirm=false}){Text(tr("إلغاء","Cancel"))}})
-    if(deleteConfirm)AlertDialog(onDismissRequest={deleteConfirm=false},title={Text(tr("حذف سجل الحساب؟","Delete account record?"))},text={Text(tr("ستُحذف بيانات حساب التطبيق وسيتم تسجيل خروجك. ستظل سجلات عملك وحساب Google محفوظة. تسجيل الدخول مجددًا قد ينشئ بيانات حساب جديدة.","Your app account details will be removed and you will be signed out. Work records and your Google account remain. Signing in again may create new account details."))},confirmButton={TextButton(enabled=!busy,onClick={deleteConfirm=false;val selected=account?:return@TextButton;busy=true;scope.launch{try{GoogleAccountSession.deleteRegistration(activity,selected);GoogleAccountSession.signOut(activity);message=tr("تم حذف سجل الحساب.","Account record deleted.")}catch(e:CancellationException){throw e}catch(_:Exception){message=tr("تعذر تأكيد العملية؛ تحقق قبل إعادة المحاولة.","Operation unconfirmed; verify before retrying.")}finally{account=GoogleAccountSession.current(activity);busy=false}}}){Text(tr("حذف وتسجيل الخروج","Delete & sign out"))}},dismissButton={TextButton(onClick={deleteConfirm=false}){Text(tr("إلغاء","Cancel"))}})
-    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text(tr("استخدام حساب Google","Use your Google account"))},text={Text(if(BuildConfig.ACCOUNTS_REGISTRY)tr("خصص ملفك الشخصي باستخدام Google. تُحفظ بيانات حسابك (الاسم والبريد والإصدار وتاريخ الدخول) في خدمة الحسابات، دون إرسال سجلات عملك أو مرفقاتك. يمكنك المتابعة بدون حساب.","Personalize your profile with Google. Your name, email, app version and sign-in time are stored in the account service, without sending work records or attachments. You can continue without an account.") else tr("سيُستخدم حساب Google لتعريفك واقتراح بيانات الملف المهني. لا تمنح العملية صلاحية Gmail أو Drive.","Google identifies your account and suggests profile details. This does not grant Gmail or Drive access."))},confirmButton={TextButton(onClick={confirm=false;login()}){Text(tr("متابعة","Continue"))}},dismissButton={TextButton(onClick={confirm=false}){Text(tr("إلغاء","Cancel"))}})
+    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text(tr("مرحبًا بك","Welcome"))},text={
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(tr("استخدم Google لتخصيص ملفك الشخصي بسهولة.","Use Google to personalize your profile easily."))
+            if(BuildConfig.ACCOUNTS_REGISTRY){
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(checked=share,onCheckedChange={share=it});Text(tr("أوافق على مشاركة بيانات حسابي (اختياري)","I agree to share my account details (optional)"),Modifier.weight(1f))}
+                Text(notice,style=MaterialTheme.typography.bodySmall)
+            }
+        }
+    },confirmButton={TextButton(onClick={confirm=false;login(share)}){Text(tr("متابعة","Continue"))}},dismissButton={TextButton(onClick={confirm=false}){Text(tr("إلغاء","Cancel"))}})
+    if(consentDialog)AlertDialog(onDismissRequest={consentDialog=false},title={Text(tr("مشاركة بيانات الحساب","Share account details"))},text={Text(notice)},confirmButton={TextButton(onClick={
+        consentDialog=false
+        val uid=account?.uid?:return@TextButton
+        if(state=="fresh_consent_required")login(true) else {AccountGatewayConsent.record(activity,uid,true);state="pending";RegisteredAccountWorker.enqueue(activity)}
+    }){Text(tr("أوافق","I agree"))}},dismissButton={TextButton(onClick={consentDialog=false}){Text(tr("ليس الآن","Not now"))}})
 }
