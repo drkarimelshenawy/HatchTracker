@@ -1,0 +1,65 @@
+package com.hatchtracker.app
+
+import java.io.ByteArrayOutputStream
+import java.math.BigDecimal
+import java.util.zip.ZipOutputStream
+import java.util.zip.ZipEntry
+
+/** Minimal real OOXML, adapted from the supplied TestWorkbook ZIP/XML writer.
+ * Text is inline-string (never executable formula). No external dependencies. */
+object Workbook {
+    private const val NS="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    private const val R="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    private const val PKG="http://schemas.openxmlformats.org/package/2006/relationships"
+    private data class Sheet(val name:String,val rows:List<List<Any?>>,val totalColumns:Set<Int> = emptySet())
+    private fun esc(s:String)=buildString{
+        s.codePoints().forEach{c->if(c==9||c==10||c==13||c in 32..55295||c in 57344..65533||c in 65536..1114111){
+            when(c){38->append("&amp;");60->append("&lt;");62->append("&gt;");34->append("&quot;");else->appendCodePoint(c)}
+        }}
+    }
+    private fun col(n:Int):String {var i=n+1;var s="";while(i>0){i--;s=('A'+i%26)+s;i/=26};return s}
+    private fun cell(ref:String,v:Any?,style:Int=0):String=when(v){
+        null->""
+        is BigDecimal->"<c r=\"$ref\" s=\"$style\"><v>${v.toPlainString()}</v></c>"
+        is Int,is Long->"<c r=\"$ref\" s=\"$style\"><v>$v</v></c>"
+        else->"<c r=\"$ref\" s=\"$style\" t=\"inlineStr\"><is><t xml:space=\"preserve\">${esc(v.toString())}</t></is></c>"
+    }
+    private fun sheet(s:Sheet):String{
+        val width=s.rows.maxOfOrNull{it.size}?:1
+        require(width<=16384 && s.rows.size<1048576)
+        val body=s.rows.mapIndexed{i,row->val n=i+1;"<row r=\"$n\">"+row.mapIndexed{j,v->cell(col(j)+n,v,if(i==0)1 else 0)}.joinToString("")+"</row>"}.joinToString("")
+        val total=if(s.totalColumns.isNotEmpty()&&s.rows.size>1){val n=s.rows.size+1
+            "<row r=\"$n\">"+cell("A"+n,"TOTAL",1)+s.totalColumns.sorted().joinToString(""){j->val c=col(j);"<c r=\"$c$n\" s=\"1\"><f>SUM($c"+"2:$c"+s.rows.size+")</f></c>"}+"</row>"
+        }else ""
+        return "<worksheet xmlns=\"$NS\"><sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><cols><col min=\"1\" max=\"$width\" width=\"23\" customWidth=\"1\"/></cols><sheetData>$body$total</sheetData><autoFilter ref=\"A1:${col(width-1)}${s.rows.size.coerceAtLeast(1)}\"/><pageMargins left=\"0.3\" right=\"0.3\" top=\"0.5\" bottom=\"0.5\" header=\"0.2\" footer=\"0.2\"/><pageSetup paperSize=\"9\" orientation=\"landscape\"/></worksheet>"
+    }
+    fun make(w:Workspace,rows:List<Hatch> = w.records,report:Boolean=false):ByteArray{
+        val products=w.items.filter{it.kind==CatalogKind.PRODUCT}
+        val productIds=Workspace.originalProducts.indices.map{"product-"+(it+1)}
+        val ordered=productIds.map{id->products.first{it.id==id}}+products.filter{it.id !in productIds}
+        val names=w.items.associate{it.id to it.name}
+        val headers=listOf("Day","Hatch","Customer Name","Flock Size","Method")+ordered.map{it.name}+listOf("Notes","Record ID","Customer ID","Method ID")
+        val records=listOf(headers)+rows.sortedWith(compareBy<Hatch>{it.day}.thenBy{it.number}).map{r->
+            listOf(r.day.toString(),r.number,names[r.customerId],r.birds,names[r.methodId])+ordered.map{r.consumption[it.id]?:BigDecimal.ZERO}+listOf(r.notes,r.id,r.customerId,r.methodId)}
+        fun catalogue(kind:CatalogKind)=listOf(listOf("ID","Name","Unit","Archived","Phone","Address","Notes"))+w.items.filter{it.kind==kind}.map{listOf(it.id,it.name,it.unit,it.archived.toString(),it.phone,it.address,it.notes)}
+        val totals=w.summarize(rows)
+        val summary=listOf(listOf("Metric","Value","Unit"),listOf("Birds",totals.birds,"birds"),listOf("Hatches",totals.hatches,""),listOf("Customers",totals.customers,""),listOf("Work days",totals.days,""))+
+            ordered.map{listOf(it.name,totals.consumption[it.id]?:BigDecimal.ZERO,it.unit)}
+        val sheets=if(report)listOf(Sheet("Records",records,(listOf(3)+(5 until 5+ordered.size)).toSet()),Sheet("Summary",summary))
+        else listOf(Sheet("Records",records),Sheet("Customers",catalogue(CatalogKind.CUSTOMER)),Sheet("Products",catalogue(CatalogKind.PRODUCT)),Sheet("Methods",catalogue(CatalogKind.METHOD)),Sheet("Profile",listOf(listOf("Key","Value"))),Sheet("Settings",listOf(listOf("Key","Value"),listOf("Schema",1))),Sheet("Attachments",listOf(listOf("Attachment ID","Record ID","Relative Path","MIME","SHA256","Size"))),Sheet("Summary",summary))
+        val out=ByteArrayOutputStream()
+        ZipOutputStream(out).use{z->
+            fun add(path:String,xml:String){val e=ZipEntry(path);e.time=946684800000L;z.putNextEntry(e);z.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"+xml).toByteArray(Charsets.UTF_8));z.closeEntry()}
+            val parts=sheets.indices.joinToString(""){i->"<Override PartName=\"/xl/worksheets/sheet${i+1}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"}
+            add("[Content_Types].xml","<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>$parts</Types>")
+            add("_rels/.rels","<Relationships xmlns=\"$PKG\"><Relationship Id=\"rId1\" Type=\"$R/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")
+            val namesXml=sheets.mapIndexed{i,s->"<sheet name=\"${s.name}\" sheetId=\"${i+1}\" r:id=\"rId${i+1}\"/>"}.joinToString("")
+            add("xl/workbook.xml","<workbook xmlns=\"$NS\" xmlns:r=\"$R\"><sheets>$namesXml</sheets><calcPr fullCalcOnLoad=\"1\"/></workbook>")
+            val rels=sheets.indices.joinToString(""){i->"<Relationship Id=\"rId${i+1}\" Type=\"$R/worksheet\" Target=\"worksheets/sheet${i+1}.xml\"/>"}
+            add("xl/_rels/workbook.xml.rels","<Relationships xmlns=\"$PKG\">$rels<Relationship Id=\"rId${sheets.size+1}\" Type=\"$R/styles\" Target=\"styles.xml\"/></Relationships>")
+            add("xl/styles.xml","<styleSheet xmlns=\"$NS\"><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><color rgb=\"FFFFFFFF\"/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF102B3B\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyAlignment=\"1\"><alignment wrapText=\"1\"/></xf></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>")
+            sheets.forEachIndexed{i,s->add("xl/worksheets/sheet${i+1}.xml",sheet(s))}
+        }
+        return out.toByteArray()
+    }
+}

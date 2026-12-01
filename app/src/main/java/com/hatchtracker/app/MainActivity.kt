@@ -74,7 +74,9 @@ class MainActivity : ComponentActivity() {
     @Composable private fun FoundationScreen(p: Preferences, save: (Preferences)->Unit, store: LocalStore, error:(String)->Unit) {
         fun tr(ar: String,en: String) = if(p.arabic) ar else en
         var page by remember { mutableStateOf("home") }
-        var directory by remember { mutableStateOf<DirectoryKind?>(null) }
+        var directory by remember { mutableStateOf<CatalogKind?>(null) }
+        var workingPage by remember { mutableStateOf("home") }
+        val workspaceStore=remember{WorkspaceStore(this)}
         var pending by remember { mutableStateOf<StorageKind?>(null) }
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             val kind = pending
@@ -97,14 +99,14 @@ class MainActivity : ComponentActivity() {
             val kind=directory
             if(kind!=null) {
                 TextButton(onClick={directory=null}) { Text(tr("رجوع","Back")) }
-                DirectoryScreen(kind,p.arabic,store,error)
+                WorkspaceUI(workspaceStore,p.arabic,"catalog",kind,{directory=null},error)
             } else if(!p.completed) {
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                     Text("${p.step+1} / 6")
                     TextButton(onClick={save(p.copy(completed=true))}) {Text(tr("تخطي الإعداد","Skip setup"))}
                 }
                 when(p.step) {
-                    0 -> { Heading("HatchTracker"); Text(tr("مرحبًا بك في إدارة ومتابعة عمليات التفريخ","Welcome to hatchery management and tracking")) }
+                    0 -> { Heading("HatchTracker"); Text(tr("مرحبًا بك في إدارة عمليات تحصين الدواجن","Welcome to poultry vaccination management")) }
                     1 -> { Heading(tr("اختر لغتك","Choose your language"))
                         Option("العربية",p.arabic){save(p.copy(arabic=true))}
                         Option("English",!p.arabic){save(p.copy(arabic=false))} }
@@ -112,7 +114,7 @@ class MainActivity : ComponentActivity() {
                     3 -> { Heading(tr("تفضيلات التخزين","Storage preferences")); StorageOptions(p,save,::choose) }
                     4 -> { Heading(tr("جهّز بيئة عملك","Set up your workspace"))
                         Text(tr("يمكنك إعداد بياناتك الآن أو لاحقًا","Set up your data now or later"))
-                        DirectoryLinks(p.arabic){directory=it} }
+                        CatalogLinks(p.arabic){directory=it} }
                     5 -> { Heading(tr("أنت جاهز!","You're ready!")); Text(tr("ابدأ العمل الآن","Start using HatchTracker")) }
                 }
                 Button(onClick={save(p.advance())},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)) {
@@ -127,6 +129,7 @@ class MainActivity : ComponentActivity() {
                         Option("العربية",p.arabic){save(p.copy(arabic=true))}
                         Option("English",!p.arabic){save(p.copy(arabic=false))}
                         AppearanceOptions(p,save)
+                        CatalogLinks(p.arabic){directory=it}
                         StorageOptions(p,save,::choose)
                         LinkRow(tr("التحقق من التحديثات","Check for updates")){page="updates"}
                         LinkRow(tr("عن التطبيق","About")){page="about"}
@@ -136,7 +139,7 @@ class MainActivity : ComponentActivity() {
                     "about" -> {
                         Heading("HatchTracker")
                         Text("Version ${BuildConfig.VERSION_NAME}")
-                        Text(tr("إدارة ومتابعة عمليات التفريخ وتنظيم البيانات والسجلات.","Hatchery management and tracking."))
+                        Text(tr("إدارة عمليات تحصين الدواجن وتنظيم البيانات والسجلات.","Poultry vaccination management."))
                         HorizontalDivider()
                         Text("Developed by K.A")
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
@@ -149,9 +152,8 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> {
                         Heading("HatchTracker")
-                        Text(tr("إدارة بيانات العمل","Workspace directories"))
-                        DirectoryLinks(p.arabic){directory=it}
-                        LinkRow(tr("الإعدادات","Settings")){page="settings"}
+                        WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceEvenly){TextButton(onClick={workingPage="home"}){Text(tr("الرئيسية","Home"))};TextButton(onClick={workingPage="records"}){Text(tr("السجلات","Records"))};TextButton(onClick={workingPage="reports"}){Text(tr("التقارير","Reports"))};TextButton(onClick={page="settings"}){Text(tr("الإعدادات","Settings"))}}
                     }
                 }
             }

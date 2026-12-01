@@ -1,0 +1,46 @@
+package com.hatchtracker.app
+
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.util.UUID
+
+enum class CatalogKind { CUSTOMER, PRODUCT, METHOD }
+data class CatalogItem(val id:String,val kind:CatalogKind,val name:String,val unit:String="",val archived:Boolean=false,val phone:String="",val address:String="",val notes:String="")
+data class Hatch(val id:String,val day:LocalDate,val number:Int,val customerId:String,val birds:Long,val methodId:String,val consumption:Map<String,BigDecimal>,val notes:String="")
+data class Workspace(val items:List<CatalogItem>,val records:List<Hatch>) {
+    fun nextNumber(day:LocalDate):Int = Math.addExact(records.filter{it.day==day}.maxOfOrNull{it.number} ?: 0,1)
+    fun save(item:CatalogItem):Workspace {
+        require(item.name.isNotBlank())
+        val old=items.find{it.id==item.id}
+        require(old==null || old.kind==item.kind)
+        require(items.none{it.id!=item.id && it.kind==item.kind && it.name.trim().equals(item.name.trim(),true)}){"Duplicate name"}
+        if(old!=null && old.kind==CatalogKind.PRODUCT && records.any{it.consumption.containsKey(old.id)})
+            require(old.unit==item.unit){"Unit already used; archive and add a new product"}
+        return copy(items=items.filterNot{it.id==item.id}+item.copy(name=item.name.trim()))
+    }
+    fun save(record:Hatch):Workspace {
+        require(record.number>0 && record.birds>0)
+        require(records.none{it.id!=record.id && it.day==record.day && it.number==record.number}){"Duplicate hatch number"}
+        val old=records.find{it.id==record.id}
+        fun valid(id:String,kind:CatalogKind,previous:Boolean)=items.any{it.id==id && it.kind==kind && (!it.archived || previous)}
+        require(valid(record.customerId,CatalogKind.CUSTOMER,old?.customerId==record.customerId))
+        require(valid(record.methodId,CatalogKind.METHOD,old?.methodId==record.methodId))
+        require(record.consumption.all{(id,quantity)->valid(id,CatalogKind.PRODUCT,old?.consumption?.containsKey(id)==true) && quantity.signum()>=0 && quantity.precision()<=15 && quantity.scale() in -9..9})
+        return copy(records=records.filterNot{it.id==record.id}+record)
+    }
+    fun filtered(from:LocalDate,to:LocalDate,customer:String?=null,product:String?=null,method:String?=null):List<Hatch>{
+        require(!from.isAfter(to))
+        return records.filter{!it.day.isBefore(from)&&!it.day.isAfter(to)&&(customer==null||it.customerId==customer)&&(method==null||it.methodId==method)&&(product==null||(it.consumption[product]?.signum()?:0)>0)}.sortedWith(compareBy<Hatch>{it.day}.thenBy{it.number})
+    }
+    fun summarize(rows:List<Hatch>):Totals{
+        val quantities=mutableMapOf<String,BigDecimal>()
+        rows.forEach{r->r.consumption.forEach{(id,n)->quantities[id]=(quantities[id]?:BigDecimal.ZERO).add(n)}}
+        return Totals(rows.fold(0L){sum,r->Math.addExact(sum,r.birds)},rows.size,rows.map{it.customerId}.toSet().size,rows.map{it.day}.toSet().size,quantities)
+    }
+    companion object {
+        val originalProducts=listOf("Innovax ND-IBD 2000 D","Innovax ND-IBD 4000 D","Innovax ILT-IBD 2000 D","H9 PAMP","H9+ND PAMP","Excenel","Spray","Other")
+        fun seeded()=Workspace(originalProducts.mapIndexed{i,n->CatalogItem("product-"+(i+1),CatalogKind.PRODUCT,n)},emptyList())
+        fun newId()=UUID.randomUUID().toString()
+    }
+}
+data class Totals(val birds:Long,val hatches:Int,val customers:Int,val days:Int,val consumption:Map<String,BigDecimal>)

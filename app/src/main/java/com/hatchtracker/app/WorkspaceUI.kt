@@ -1,0 +1,190 @@
+package com.hatchtracker.app
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.math.BigDecimal
+
+private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
+    CatalogKind.CUSTOMER->if(ar)"العملاء" else "Customers"
+    CatalogKind.PRODUCT->if(ar)"الأصناف والتحصينات" else "Products"
+    CatalogKind.METHOD->if(ar)"طرق التحصين" else "Methods"
+}
+@Composable fun CatalogLinks(ar:Boolean,open:(CatalogKind)->Unit){
+    CatalogKind.entries.forEach{k->OutlinedButton(onClick={open(k)},modifier=Modifier.fillMaxWidth()){Text(kindLabel(k,ar))}}
+}
+@Composable fun WorkspaceUI(store:WorkspaceStore,ar:Boolean,page:String,kind:CatalogKind?,back:()->Unit,error:(String)->Unit){
+    fun tr(a:String,b:String)=if(ar)a else b
+    var w by remember(store){mutableStateOf<Workspace?>(null)}
+    var loadError by remember(store){mutableStateOf(false)}
+    var busy by remember{mutableStateOf(false)}
+    var edit by remember{mutableStateOf<Hatch?>(null)}
+    var newRecord by remember{mutableStateOf(false)}
+    var newDate by remember{mutableStateOf(LocalDate.now())}
+    var editorGeneration by remember{mutableIntStateOf(0)}
+    var activeCatalog by remember{mutableStateOf<CatalogKind?>(null)}
+    var from by remember(page){mutableStateOf(LocalDate.now().withDayOfMonth(1).toString())}
+    var to by remember(page){mutableStateOf(LocalDate.now().toString())}
+    var filterCustomer by remember{mutableStateOf("")}
+    var filterProduct by remember{mutableStateOf("")}
+    var filterMethod by remember{mutableStateOf("")}
+    var deleting by remember{mutableStateOf<Hatch?>(null)}
+    val scope=rememberCoroutineScope()
+    val context=LocalContext.current
+    LaunchedEffect(store){try{w=withContext(Dispatchers.IO){store.read()}}catch(e:Exception){loadError=true;error(e.localizedMessage?:"Read failed")}}
+    fun persist(value:Workspace,after:()->Unit={}){
+        if(busy)return
+        busy=true
+        scope.launch{try{withContext(Dispatchers.IO){store.write(value)};w=value;after()}catch(e:Exception){error(e.localizedMessage?:"Write failed")}finally{busy=false}}
+    }
+    val value=w
+    if(value==null){Text(if(loadError)tr("تعذر قراءة البيانات؛ لم يتم تعديلها.","Could not read data; no changes made.") else tr("جارٍ القراءة","Loading"));return}
+    var exportBytes by remember{mutableStateOf<ByteArray?>(null)}
+    var exportMessage by remember{mutableStateOf("")}
+    val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")){uri->
+        val bytes=exportBytes;exportBytes=null
+        if(uri!=null&&bytes!=null){busy=true;scope.launch{try{
+            withContext(Dispatchers.IO){
+                val output=context.contentResolver.openOutputStream(uri,"wt")?:throw java.io.IOException("No stream")
+                output.use{it.write(bytes);it.flush()}
+                val input=context.contentResolver.openInputStream(uri)?:throw java.io.IOException("No readback")
+                if(!input.use{it.readBytes()}.contentEquals(bytes))throw java.io.IOException("Readback mismatch")
+            }
+            exportMessage=tr("تم حفظ التقرير لدى مزود الملفات والتحقق من القراءة؛ الرفع السحابي غير مؤكد.","Report saved and read back; cloud upload not confirmed.")
+        }catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}}
+    }
+    if(kind!=null||activeCatalog!=null){
+        val k=kind?:activeCatalog!!
+        CatalogEditor(value,k,ar,busy,{item->try{persist(value.save(item))}catch(e:Exception){error(e.localizedMessage?:"Invalid item")}})
+        if(kind==null)TextButton(onClick={activeCatalog=null}){Text(tr("رجوع","Back"))}
+        return
+    }
+    if(newRecord||edit!=null){
+        val current=edit
+        key(editorGeneration) { HatchEditor(value,current,newDate,ar,busy,{r,next->
+            try{persist(value.save(r)){edit=null;newRecord=next;newDate=r.day;editorGeneration++}}catch(e:Exception){error(e.localizedMessage?:"Invalid record")}
+        },{edit=null;newRecord=false},error) }
+        return
+    }
+    val rows=runCatching{value.filtered(LocalDate.parse(from),LocalDate.parse(to),filterCustomer.ifBlank{null},filterProduct.ifBlank{null},filterMethod.ifBlank{null})}.getOrNull()
+    Text(when(page){"records"->tr("السجلات","Records");"reports"->tr("التقارير","Reports");else->tr("نظرة عامة","Overview")},style=MaterialTheme.typography.headlineMedium)
+    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        TextButton(onClick={from=LocalDate.now().toString();to=from}){Text(tr("اليوم","Today"))}
+        TextButton(onClick={from=LocalDate.now().minusDays(1).toString();to=from}){Text(tr("أمس","Yesterday"))}
+        TextButton(onClick={from=LocalDate.now().withDayOfMonth(1).toString();to=LocalDate.now().toString()}){Text(tr("الشهر","Month"))}
+    }
+    OutlinedTextField(from,{from=it},label={Text(tr("من YYYY-MM-DD","From YYYY-MM-DD"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+    OutlinedTextField(to,{to=it},label={Text(tr("إلى YYYY-MM-DD","To YYYY-MM-DD"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+    if(page!="home"){
+        SelectItem(tr("العميل","Customer"),value.items.filter{it.kind==CatalogKind.CUSTOMER},filterCustomer,{filterCustomer=it},tr("الكل","All"))
+        SelectItem(tr("الصنف","Product"),value.items.filter{it.kind==CatalogKind.PRODUCT},filterProduct,{filterProduct=it},tr("الكل","All"))
+        SelectItem(tr("الطريقة","Method"),value.items.filter{it.kind==CatalogKind.METHOD},filterMethod,{filterMethod=it},tr("الكل","All"))
+    }
+    if(rows==null){Text(tr("تحقق من الفترة","Check date range"));return}
+    val totals=value.summarize(rows)
+    OutlinedCard(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Text(tr("إجمالي الطيور","Birds")+": "+totals.birds,style=MaterialTheme.typography.titleLarge)
+            Text(tr("الهاتشات","Hatches")+": "+totals.hatches)
+            Text(tr("العملاء","Customers")+": "+totals.customers)
+            Text(tr("أيام العمل","Working days")+": "+totals.days)
+            value.items.filter{it.kind==CatalogKind.PRODUCT}.forEach{item->Text(item.name+": "+(totals.consumption[item.id]?:BigDecimal.ZERO).toPlainString()+" "+item.unit)}
+        }
+    }
+    if(page!="reports")Button(onClick={newDate=LocalDate.now();newRecord=true},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل Hatch جديد","New hatch"))}
+    if(page=="home"){
+        Text(tr("الحفظ الحالي: نسخة محلية؛ ربط ملف البيانات الأساسي لم يكتمل.","Current save: local snapshot; primary workbook binding not complete."))
+        CatalogLinks(ar){activeCatalog=it}
+    }
+    if(page=="records"){
+        val names=value.items.associate{it.id to it.name}
+        rows.groupBy{it.day}.forEach{(day,group)->
+            Text(day.toString(),style=MaterialTheme.typography.titleMedium)
+            group.forEach{r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+                Text("Hatch "+r.number+" · "+(names[r.customerId]?:r.customerId))
+                Text(r.birds.toString()+" · "+(names[r.methodId]?:r.methodId))
+                Row{TextButton(onClick={edit=r}){Text(tr("تعديل","Edit"))};TextButton(onClick={deleting=r}){Text(tr("حذف","Delete"))}}
+            }}}
+        }
+    }
+    if(page=="reports"){
+        Button(enabled=!busy,onClick={busy=true;scope.launch{try{exportBytes=withContext(Dispatchers.Default){Workbook.make(value,rows,true)};export.launch("HatchTracker-Report-"+from+"-"+to+".xlsx")}catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تصدير تقرير Excel","Export Excel report"))}
+        if(exportMessage.isNotEmpty())Text(exportMessage)
+    }
+    deleting?.let{r->AlertDialog(onDismissRequest={deleting=null},title={Text(tr("حذف السجل؟","Delete record?"))},text={Text(r.day.toString()+" · Hatch "+r.number)},confirmButton={TextButton(enabled=!busy,onClick={persist(value.copy(records=value.records.filterNot{it.id==r.id})){deleting=null}}){Text(tr("حذف","Delete"))}},dismissButton={TextButton(onClick={deleting=null}){Text(tr("إلغاء","Cancel"))}})}
+}
+
+@Composable private fun SelectItem(label:String,items:List<CatalogItem>,selected:String,change:(String)->Unit,empty:String){
+    var open by remember{mutableStateOf(false)}
+    Box{OutlinedButton(onClick={open=true},modifier=Modifier.fillMaxWidth()){Text(label+": "+(items.find{it.id==selected}?.name?:empty))}
+        DropdownMenu(expanded=open,onDismissRequest={open=false}){
+            DropdownMenuItem(text={Text(empty)},onClick={change("");open=false})
+            items.forEach{i->DropdownMenuItem(text={Text(i.name)},onClick={change(i.id);open=false})}
+        }
+    }
+}
+@Composable private fun CatalogEditor(w:Workspace,k:CatalogKind,ar:Boolean,busy:Boolean,save:(CatalogItem)->Unit){
+    fun tr(a:String,b:String)=if(ar)a else b
+    var query by remember{mutableStateOf("")}
+    var edit by remember{mutableStateOf<CatalogItem?>(null)}
+    var name by remember{mutableStateOf("")}
+    var unit by remember{mutableStateOf("")}
+    var phone by remember{mutableStateOf("")}
+    var address by remember{mutableStateOf("")}
+    var notes by remember{mutableStateOf("")}
+    Text(kindLabel(k,ar),style=MaterialTheme.typography.headlineSmall)
+    OutlinedTextField(name,{name=it},label={Text(tr("الاسم","Name"))},modifier=Modifier.fillMaxWidth())
+    if(k==CatalogKind.PRODUCT)OutlinedTextField(unit,{unit=it},label={Text(tr("الوحدة","Unit"))},modifier=Modifier.fillMaxWidth())
+    if(k==CatalogKind.CUSTOMER){
+        OutlinedTextField(phone,{phone=it},label={Text(tr("الهاتف","Phone"))},modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(address,{address=it},label={Text(tr("العنوان","Address"))},modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(notes,{notes=it},label={Text(tr("ملاحظات","Notes"))},modifier=Modifier.fillMaxWidth())
+    }
+    Button(enabled=!busy&&name.isNotBlank(),onClick={save(CatalogItem(edit?.id?:Workspace.newId(),k,name,unit,edit?.archived?:false,phone,address,notes))},modifier=Modifier.fillMaxWidth()){Text(if(edit==null)tr("إضافة","Add") else tr("حفظ","Save"))}
+    TextButton(onClick={edit=null;name="";unit="";phone="";address="";notes=""}){Text(tr("مسح الحقول","Clear fields"))}
+    OutlinedTextField(query,{query=it},label={Text(tr("بحث","Search"))},modifier=Modifier.fillMaxWidth())
+    w.items.filter{it.kind==k&&it.name.contains(query,true)}.forEach{i->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+        Text(i.name+" "+i.unit)
+        if(i.archived)Text(tr("مؤرشف","Archived"))
+        Row{TextButton(onClick={edit=i;name=i.name;unit=i.unit;phone=i.phone;address=i.address;notes=i.notes}){Text(tr("تعديل","Edit"))}
+        TextButton(enabled=!busy,onClick={save(i.copy(archived=!i.archived))}){Text(if(i.archived)tr("استعادة","Restore") else tr("أرشفة","Archive"))}}
+    }}}
+}
+@Composable private fun HatchEditor(w:Workspace,old:Hatch?,start:LocalDate,ar:Boolean,busy:Boolean,save:(Hatch,Boolean)->Unit,cancel:()->Unit,error:(String)->Unit){
+    fun tr(a:String,b:String)=if(ar)a else b
+    var day by remember(old,start){mutableStateOf((old?.day?:start).toString())}
+    var number by remember(old,start){mutableStateOf((old?.number?:w.nextNumber(start)).toString())}
+    var customer by remember(old){mutableStateOf(old?.customerId.orEmpty())}
+    var method by remember(old){mutableStateOf(old?.methodId.orEmpty())}
+    var birds by remember(old){mutableStateOf(old?.birds?.toString().orEmpty())}
+    var notes by remember(old){mutableStateOf(old?.notes.orEmpty())}
+    val amounts=remember(old){mutableStateMapOf<String,String>().apply{old?.consumption?.forEach{(id,n)->put(id,n.toPlainString())}}}
+    Text(tr("تسجيل Hatch","Hatch record"),style=MaterialTheme.typography.headlineSmall)
+    OutlinedTextField(day,{day=it;runCatching{LocalDate.parse(it)}.getOrNull()?.let{d->number=if(old?.day==d)old.number.toString() else w.nextNumber(d).toString()}},label={Text("Day (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
+    OutlinedTextField(number,{number=it},label={Text(tr("رقم الهاتش","Hatch No."))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
+    SelectItem(tr("العميل","Customer"),w.items.filter{it.kind==CatalogKind.CUSTOMER&&(!it.archived||it.id==customer)},customer,{customer=it},tr("اختر","Choose"))
+    OutlinedTextField(birds,{birds=it},label={Text(tr("عدد الطيور","Flock Size"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
+    SelectItem(tr("الطريقة","Method"),w.items.filter{it.kind==CatalogKind.METHOD&&(!it.archived||it.id==method)},method,{method=it},tr("اختر","Choose"))
+    w.items.filter{it.kind==CatalogKind.PRODUCT&&(!it.archived||amounts.containsKey(it.id))}.forEach{i->
+        OutlinedTextField(amounts[i.id].orEmpty(),{amounts[i.id]=it},label={Text(i.name+" "+i.unit)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth())
+    }
+    OutlinedTextField(notes,{notes=it},label={Text(tr("ملاحظات","Notes"))},modifier=Modifier.fillMaxWidth())
+    fun submit(next:Boolean){
+        try{val r=Hatch(old?.id?:Workspace.newId(),LocalDate.parse(day),number.toInt(),customer,birds.toLong(),method,amounts.filterValues{it.isNotBlank()}.mapValues{BigDecimal(it.value)},notes);save(r,next)}
+        catch(e:Exception){error(e.localizedMessage?:"Invalid fields")}
+    }
+    Button(enabled=!busy,onClick={submit(false)},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ","Save Hatch"))}
+    Button(enabled=!busy,onClick={submit(true)},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ وإضافة التالي","Save & Add Next Hatch"))}
+    TextButton(onClick=cancel){Text(tr("إلغاء","Cancel"))}
+}
