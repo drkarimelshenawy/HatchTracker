@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         AppCoreInstallation.refresh(this)
+        SmartStorageWorker.enqueue(this)
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,8 +70,8 @@ class MainActivity : ComponentActivity() {
                     Surface(Modifier.fillMaxSize(), color = colors.background) {
                         FoundationScreen(p, ::save, store, { error = it })
                         error?.let { message ->
-                            AlertDialog(onDismissRequest={error=null}, title={Text(if(p.arabic) "تعذر الحفظ" else "Could not save")},
-                                text={Text(message)}, confirmButton={TextButton(onClick={error=null}) {Text(if(p.arabic) "حسنًا" else "OK")}})
+                            AlertDialog(onDismissRequest={error=null}, title={Text(if(p.arabic) "تعذر إتمام العملية" else "Could not complete")},
+                                text={Text(UserFacingErrors.message(message,p.arabic))}, confirmButton={TextButton(onClick={error=null}) {Text(if(p.arabic) "حسنًا" else "OK")}})
                         }
                     }
                 }
@@ -107,7 +108,7 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         if(p.completed&&directory==null&&page in listOf("home","settings")&&!editingWorkspace){
             var engineer by remember{mutableStateOf("")}
-            LaunchedEffect(page,workingPage){engineer=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){runCatching{workspaceStore.read().profile.engineer}.getOrDefault("")}}
+            LaunchedEffect(page,workingPage){while(true){engineer=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){runCatching{workspaceStore.read().profile.engineer}.getOrDefault("")};kotlinx.coroutines.delay(2500)}}
             CompactHatchHeader(p,engineer){save(p.copy(appearance=if((p.appearance==Appearance.DARK)||(p.appearance==Appearance.SYSTEM&&resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES))Appearance.LIGHT else Appearance.DARK))}
         }
         Box(Modifier.weight(1f).fillMaxWidth()){
@@ -173,7 +174,7 @@ class MainActivity : ComponentActivity() {
                     }
                     "account" -> {
                         Heading(tr("حسابي","My account"))
-                        AccountPanel(this@MainActivity,p.arabic,onContinue={page="settings"})
+                        AccountPanel(this@MainActivity,p.arabic,onContinue={page="settings"},onboarding=false)
                         TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }
                     "storage" -> {
@@ -220,7 +221,7 @@ class MainActivity : ComponentActivity() {
                             Text(tr("إدارة التحصينات ومتابعة العمليات والسجلات والتقارير.","Vaccination management, operations tracking, records and reports."))
                         }
                         FormGroup(tr("الخصوصية والدعم","Privacy & support")){
-                            listOf(tr("الموقع الرسمي","Official website") to "https://hatchtracker.pages.dev/",tr("سياسة الخصوصية","Privacy policy") to "https://github.com/drkarimelshenawy/HatchTracker/blob/feat/initial-foundation/docs/PRIVACY.md",tr("شروط الاستخدام","Terms of service") to "https://hatchtracker.pages.dev/terms").forEach{(label,url)->TextButton(onClick={try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){error(tr("تعذر فتح الرابط","Could not open link"))}}){Text(label)}}
+                            listOf(tr("الموقع الرسمي","Official website") to "https://hatchtracker.pages.dev/",tr("سياسة الخصوصية","Privacy policy") to "https://github.com/drkarimelshenawy/HatchTracker/blob/feat/hatchtracker-1.1.0-compact-storage/docs/PRIVACY.md",tr("شروط الاستخدام","Terms of service") to "https://hatchtracker.pages.dev/terms").forEach{(label,url)->TextButton(onClick={try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){error(tr("تعذر فتح الرابط","Could not open link"))}}){Text(label)}}
                         }
                         FormGroup(tr("التطوير","Development")){Text("Developed by K.A");BrandLogo(developer=true)}
                         TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}

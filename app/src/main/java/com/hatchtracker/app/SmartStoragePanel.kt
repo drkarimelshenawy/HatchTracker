@@ -104,7 +104,7 @@ import java.time.format.DateTimeFormatter
         if(busy)return
         busy=true;message=""
         scope.launch{try{withContext(Dispatchers.IO){action()};message=tr("اكتملت العملية بنجاح.","Completed successfully.")}
-            catch(e:CancellationException){throw e}catch(e:Exception){message=failure(e)}
+            catch(e:CancellationException){throw e}catch(e:Exception){message=failure(e);if(e is SmartStorageConflict)SmartStoragePrefs.syncStatus(c,"conflict")}
             finally{busy=false;refresh()}}
     }
     val localPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->
@@ -115,6 +115,7 @@ import java.time.format.DateTimeFormatter
         }catch(_:Exception){message=tr("اختر مجلد HatchTracker أو مجلد Documents في الذاكرة الداخلية.","Choose HatchTracker or Documents in internal storage.")}
     }
     val authorize=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()){result->
+        busy=false
         if(result.resultCode==Activity.RESULT_OK)try{
             val grant=com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(c).getAuthorizationResultFromIntent(result.data)
             check(grant.grantedScopes.contains(DriveAuthorization.SCOPE))
@@ -126,13 +127,13 @@ import java.time.format.DateTimeFormatter
         if(account==null){onAccount();return}
         if(busy)return
         busy=true;message=""
-        scope.launch{try{
+        scope.launch{var awaiting=false;try{
             val a=requireNotNull(account)
             val grant=withContext(Dispatchers.IO){DriveAuthorization.request(c,a)}
-            if(grant.hasResolution()){authorize.launch(IntentSenderRequest.Builder(requireNotNull(grant.pendingIntent).intentSender).build())}
+            if(grant.hasResolution()){awaiting=true;authorize.launch(IntentSenderRequest.Builder(requireNotNull(grant.pendingIntent).intentSender).build())}
             else{check(grant.grantedScopes.contains(DriveAuthorization.SCOPE));SmartStoragePrefs.allowDiscovery(c)}
         }catch(e:CancellationException){throw e}catch(e:Exception){message=failure(e)}
-        finally{busy=false;refresh()}}
+        finally{if(!awaiting){busy=false;refresh()}}}
     }
     fun choose(entries:List<SmartBackupEntry>){
         if(entries.isEmpty()){message=tr("لم يتم العثور على نسخ محفوظة في المسارات المتاحة.","No saved copies found in accessible folders.");return}

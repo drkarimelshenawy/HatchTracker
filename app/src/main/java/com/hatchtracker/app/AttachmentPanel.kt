@@ -99,11 +99,14 @@ import java.util.UUID
     SectionTitle(tr("المرفقات","Attachments")+" ("+rows.size+")")
     if(rows.isEmpty())FormGroup(tr("لا توجد مرفقات","No attachments")){Text(tr("اختر صورًا أو التقط صورة للبدء.","Select files or capture a photo to get started."),style=MaterialTheme.typography.bodySmall)}
     rows.forEach{a->Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){Column(Modifier.padding(12.dp)){
+        Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        AttachmentThumbnail(a,engine){viewing=a}
+        Column(Modifier.weight(1f)){
         Text(if(a.name.substringBeforeLast(".").matches(Regex("[0-9a-fA-F-]{36}"))) (if(a.mime=="application/pdf")tr("مستند","Document") else tr("صورة","Photo"))+" "+(rows.indexOf(a)+1) else a.name,style=MaterialTheme.typography.titleMedium,maxLines=2)
         if(a.notes.isNotBlank())Text(a.notes,style=MaterialTheme.typography.bodySmall)
-        TextButton(enabled=!running,onClick={viewing=a}){Text(tr("معاينة المرفق","Preview attachment"))}
-        TextButton(enabled=!busy&&!running,onClick={noting=a;note=a.notes}){Text(tr("ملاحظات المرفق","Attachment notes"))}
-        Text(if(tree!=null&&a.verifiedTree==tree)tr("محفوظ في المجلد","Saved to folder") else if(tree!=null)tr("محلي — معلق","Local — pending") else tr("محلي","Local"))
+        Text(if(tree!=null&&a.verifiedTree==tree)tr("محفوظ في المجلد","Saved to folder") else if(tree!=null)tr("محلي — معلق","Local — pending") else tr("محفوظ على الجهاز","Saved on device"),style=MaterialTheme.typography.labelSmall)
+        TextButton(enabled=!busy&&!running,onClick={noting=a;note=a.notes}){Text(tr("ملاحظات","Notes"))}
+        }} 
         Row{
             TextButton(enabled=!running,onClick={
                 running=true;scope.launch{try{
@@ -197,4 +200,26 @@ import java.util.UUID
             }
         }
     },confirmButton={TextButton(onClick=close){Text(if(ar)"إغلاق" else "Close")}})
+}
+
+@Composable private fun AttachmentThumbnail(a:Attachment,engine:AttachmentStore,onClick:()->Unit){
+    var bitmap by remember(a.id){mutableStateOf<android.graphics.Bitmap?>(null)}
+    LaunchedEffect(a.id){
+        if(a.mime.startsWith("image/"))bitmap=withContext(Dispatchers.IO){runCatching{
+            val file=engine.verified(a)
+            val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+            BitmapFactory.decodeFile(file.absolutePath,bounds)
+            var sample=1
+            while(maxOf(bounds.outWidth,bounds.outHeight)/sample>240)sample*=2
+            BitmapFactory.decodeFile(file.absolutePath,BitmapFactory.Options().apply{inSampleSize=sample})
+        }.getOrNull()}
+    }
+    Surface(onClick=onClick,modifier=Modifier.size(76.dp),shape=androidx.compose.foundation.shape.RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.primaryContainer){
+        Box(contentAlignment=androidx.compose.ui.Alignment.Center){
+            val b=bitmap
+            if(b!=null)Image(b.asImageBitmap(),a.name,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+            else if(a.mime=="application/pdf")Text("PDF",style=MaterialTheme.typography.titleSmall)
+            else Text("IMG",style=MaterialTheme.typography.titleSmall)
+        }
+    }
 }

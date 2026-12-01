@@ -92,10 +92,9 @@ internal fun hatchTypography():Typography{
 }
 @Composable internal fun ActionTile(label:String,icon:Int,modifier:Modifier=Modifier,primary:Boolean=false,action:()->Unit){
     Card(onClick=action,modifier=modifier,colors=CardDefaults.cardColors(containerColor=if(primary)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)){
-        Column(Modifier.fillMaxWidth().heightIn(min=100.dp).padding(horizontal=6.dp,vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+        Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(horizontal=8.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
             Icon(painterResource(icon),null,Modifier.size(26.dp),tint=MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(8.dp))
-            Text(label,style=MaterialTheme.typography.labelLarge,textAlign=TextAlign.Center,color=if(primary)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+            Text(label,modifier=Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,textAlign=TextAlign.Center,color=if(primary)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
         }
     }
 }

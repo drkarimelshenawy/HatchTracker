@@ -12,6 +12,8 @@ import kotlinx.coroutines.*
     val c=LocalContext.current
     fun tr(a:String,b:String)=if(ar)a else b
     var status by remember{mutableStateOf("")}
+    var cloudStatus by remember{mutableStateOf("")}
+    var lastSync by remember{mutableLongStateOf(0)}
     var pending by remember{mutableIntStateOf(0)}
     var bound by remember{mutableStateOf(false)}
     var excelDrive by remember{mutableStateOf(false)}
@@ -23,7 +25,7 @@ import kotlinx.coroutines.*
             val engine=AttachmentStore(c)
             val n=w.attachments.count{!engine.file(it).isFile||engine.file(it).length()!=it.size||(p.attachments.target==StorageTarget.DRIVE&&(tree==null||it.verifiedTree!=tree))}
             val m=MasterWorkbook(c)
-            withContext(Dispatchers.Main){status=SyncWorker.status(c);pending=n;bound=m.bound()!=null&&m.matchesSelection(p.excel);excelDrive=p.excel.target==StorageTarget.DRIVE;mediaDrive=p.attachments.target==StorageTarget.DRIVE}
+            withContext(Dispatchers.Main){status=SyncWorker.status(c);cloudStatus=if(SmartStoragePrefs.driveLinked(c))SmartStoragePrefs.syncStatus(c) else "";lastSync=if(SmartStoragePrefs.driveLinked(c))SmartStoragePrefs.syncTime(c) else 0;pending=n;bound=m.bound()!=null&&m.matchesSelection(p.excel);excelDrive=p.excel.target==StorageTarget.DRIVE;mediaDrive=p.attachments.target==StorageTarget.DRIVE}
         }}catch(e:CancellationException){throw e}catch(e:Exception){status="error"}
         delay(2000)
     }}
@@ -38,6 +40,8 @@ import kotlinx.coroutines.*
         },Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
         if(status=="pending"||pending>0)TextButton(onClick={SyncWorker.enqueue(c)}){Text(tr("إعادة المحاولة","Retry"))}
     }
+    if(cloudStatus=="conflict"||cloudStatus=="permission"||cloudStatus=="pending")Text(tr("المزامنة السحابية تحتاج مراجعة","Cloud sync needs attention"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.error)
+    else if(lastSync>0)Text(tr("آخر مزامنة مؤكدة: ","Last verified sync: ")+java.time.Instant.ofEpochMilli(lastSync).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")),style=MaterialTheme.typography.labelSmall)
 }
 @Composable private fun StorageLine(label:String,value:String,icon:Int){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){

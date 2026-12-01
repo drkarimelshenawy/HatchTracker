@@ -91,7 +91,7 @@ internal object GoogleAccountSession {
         }
     }
 }
-@Composable internal fun AccountPanel(activity:ComponentActivity,ar:Boolean,onContinue:()->Unit){
+@Composable internal fun AccountPanel(activity:ComponentActivity,ar:Boolean,onContinue:()->Unit,onboarding:Boolean=true){
     fun tr(a:String,b:String)=if(ar)a else b
     var account by remember{mutableStateOf(GoogleAccountSession.current(activity))}
     var busy by remember{mutableStateOf(false)}
@@ -121,10 +121,16 @@ internal object GoogleAccountSession {
         if(account!=null){
             Text(account!!.name.ifBlank{account!!.email},style=MaterialTheme.typography.titleLarge)
             Text(account!!.email,modifier=Modifier.fillMaxWidth(),style=MaterialTheme.typography.bodySmall.copy(textDirection=androidx.compose.ui.text.style.TextDirection.Ltr))
-            Button(enabled=!busy,onClick=onContinue,modifier=Modifier.fillMaxWidth()){Text(tr("متابعة","Continue"))}
+            if(onboarding)Button(enabled=!busy,onClick=onContinue,modifier=Modifier.fillMaxWidth()){Text(tr("متابعة","Continue"))}
             OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{GoogleAccountSession.signOut(activity)}catch(e:CancellationException){throw e}catch(_:Exception){message=tr("تم طلب الخروج؛ تعذر مسح حالة مزود الحساب.","Signed out requested; provider state could not be cleared.")}finally{account=GoogleAccountSession.current(activity);busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل الخروج / تغيير الحساب","Sign out / change account"))}
-            if(BuildConfig.ACCOUNTS_REGISTRY)TextButton(enabled=!busy,onClick={deleteConfirm=true}){Text(tr("حذف بيانات حسابي","Delete my account details"))}
-            if(BuildConfig.ACCOUNTS_REGISTRY)TextButton(enabled=!busy,onClick={registryConfirm=true}){Text(tr("تحديث بيانات الحساب","Refresh account details"))}
+            if(BuildConfig.ACCOUNTS_REGISTRY&&!onboarding){
+                var privacy by remember{mutableStateOf(false)}
+                TextButton(onClick={privacy=!privacy}){Text(tr("الخصوصية والبيانات","Privacy and data"))}
+                if(privacy){
+                    TextButton(enabled=!busy,onClick={deleteConfirm=true}){Text(tr("حذف بيانات حسابي","Delete my account details"))}
+                    TextButton(enabled=!busy,onClick={registryConfirm=true}){Text(tr("تحديث بيانات الحساب","Refresh account details"))}
+                }
+            }
         }else{
             Text(tr("استخدم حساب Google لاقتراح بيانات ملفك المهني، أو تابع بدون حساب.","Use Google to suggest your professional profile, or continue without an account."),style=MaterialTheme.typography.bodyMedium)
             Button(enabled=!busy&&GoogleAccountSession.available(),onClick={confirm=true},modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل الدخول باستخدام Google","Sign in with Google"))}

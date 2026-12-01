@@ -18,10 +18,9 @@ internal object SmartStoragePrefs {
     fun interval(c:Context)=p(c).getInt("interval",60).takeIf{it in listOf(15,30,60,360)}?:60
     fun enableLocal(c:Context,on:Boolean){check(p(c).edit().putBoolean("localAuto",on).commit());SmartStorageWorker.install(c)}
     fun link(c:Context,uid:String){
-        if(driveUid(c)!=uid)check(p(c).edit().putString("driveUid",uid).putBoolean("driveAuto",false).putBoolean("sync",false).remove("drivePath").remove("driveBackupTime").remove("syncTime").putString("driveState","").commit())
-        SmartStorageWorker.install(c)
+        if(driveUid(c)!=uid){check(p(c).edit().putString("driveUid",uid).putBoolean("driveAuto",false).putBoolean("sync",false).remove("drivePath").remove("driveBackupTime").remove("syncTime").remove("syncState").putString("driveState","").commit());SmartStorageWorker.install(c)}
     }
-    fun unlink(c:Context){check(p(c).edit().remove("driveUid").putBoolean("discover",false).putBoolean("driveAuto",false).putBoolean("sync",false).remove("drivePath").remove("driveBackupTime").remove("syncTime").putString("driveState","").commit());SmartStorageWorker.install(c)}
+    fun unlink(c:Context){check(p(c).edit().remove("driveUid").putBoolean("discover",false).putBoolean("driveAuto",false).putBoolean("sync",false).remove("drivePath").remove("driveBackupTime").remove("syncTime").remove("syncState").putString("driveState","").commit());SmartStorageWorker.install(c)}
     fun enableDriveBackup(c:Context,on:Boolean){check(!on||driveLinked(c));check(p(c).edit().putBoolean("driveAuto",on).commit());SmartStorageWorker.install(c)}
     fun enableSync(c:Context,on:Boolean){check(!on||driveLinked(c));check(p(c).edit().putBoolean("sync",on).commit());SmartStorageWorker.install(c)}
     fun setInterval(c:Context,minutes:Int){require(minutes in listOf(15,30,60,360));check(p(c).edit().putInt("interval",minutes).commit());SmartStorageWorker.install(c)}
@@ -87,6 +86,7 @@ internal object SmartStorageCoordinator {
         val uid=if(entry.cloud)account(c).uid else null
         if(entry.cloud){check(entry.ownerUid==uid);entry.hash?.let{check(SmartArchives.hash(preview.workspace)==it)}}
         val store=WorkspaceStore(c);val current=store.read()
+        check(!legacyActive(c)){"Existing folder link must be detached first"}
         if(current.pristine())BackupArchive(c).restore(preview,store)
         else{
             check(replaceExisting&&!legacyActive(c)){"Existing workspace retained"}

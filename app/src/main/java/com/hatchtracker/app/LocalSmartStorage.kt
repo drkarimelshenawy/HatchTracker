@@ -45,6 +45,7 @@ internal class LocalSmartStorage(private val c:Context) {
     }
     fun authorized()=resolver.persistedUriPermissions.any{it.isReadPermission&&supported(it.uri)}
     fun writeAuthorized()=resolver.persistedUriPermissions.any{it.isReadPermission&&it.isWritePermission&&supported(it.uri)}
+    fun folderUri():Uri?=folders().firstOrNull{it.writable}?.uri?:folders().firstOrNull()?.uri
     fun location():String?=folders().firstOrNull{it.writable}?.path?:folders().firstOrNull()?.path
     private fun entries(folder:Folder,parent:Uri,path:String):List<SmartBackupEntry>{
         val list=DocumentsContract.buildChildDocumentsUriUsingTree(folder.tree,DocumentsContract.getDocumentId(parent))

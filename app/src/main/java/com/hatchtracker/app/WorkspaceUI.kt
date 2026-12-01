@@ -4,6 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -452,6 +455,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     }}
     archive?.let{i->AlertDialog(onDismissRequest={archive=null},title={Text(if(i.archived)tr("استعادة العنصر؟","Restore item?") else tr("أرشفة العنصر؟","Archive item?"))},text={Text(i.name+" — "+tr("السجلات السابقة محفوظة.","Existing records are retained."))},confirmButton={TextButton(enabled=!busy,onClick={save(i.copy(archived=!i.archived)){archive=null}}){Text(tr("تأكيد","Confirm"))}},dismissButton={TextButton(onClick={archive=null}){Text(tr("إلغاء","Cancel"))}})}
 }
+@OptIn(ExperimentalFoundationApi::class)
 @Composable private fun HatchEditor(w:Workspace,old:Hatch?,start:LocalDate,ar:Boolean,busy:Boolean,save:(Hatch,Boolean,Boolean)->Unit,cancel:()->Unit,error:(String)->Unit,addItem:(CatalogItem,(String)->Unit)->Unit){
     fun tr(a:String,b:String)=if(ar)a else b
     val initialDay=(old?.day?:start).toString()
@@ -470,7 +474,10 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var discard by rememberSaveable{mutableStateOf(false)}
     var submitted by rememberSaveable{mutableStateOf(false)}
     val issues=if(submitted) HatchInputValidation.errors(w,old,day,number,customer,birds,method,amounts,ar) else emptyMap()
-    @Composable fun issue(key:String){issues[key]?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}}
+    val requests=remember(w.items){(listOf("day","number","customer","birds","method")+w.items.map{"product:"+it.id}).associateWith{BringIntoViewRequester()}}
+    var attempt by remember{mutableIntStateOf(0)}
+    LaunchedEffect(attempt){if(attempt>0)issues.keys.firstOrNull()?.let{requests[it]?.bringIntoView()}}
+    @Composable fun issue(key:String){issues[key]?.let{Text(it,Modifier.bringIntoViewRequester(requireNotNull(requests[key])),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}}
     val dirty=day!=initialDay||number!=initialNumber||customer!=old?.customerId.orEmpty()||method!=old?.methodId.orEmpty()||birds!=old?.birds?.toString().orEmpty()||notes!=old?.notes.orEmpty()||amounts.filterValues{it.isNotBlank()}!=initialAmounts
     fun requestCancel(){if(!busy){if(dirty)discard=true else cancel()}}
     BackHandler{requestCancel()}
@@ -478,14 +485,14 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     FormGroup(tr("بيانات العملية","Hatch details")){
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
             DateField(tr("التاريخ","Day"),day,{day=it;runCatching{LocalDate.parse(it)}.getOrNull()?.let{d->number=if(old?.day==d)old.number.toString() else w.nextNumber(d).toString()}},ar,Modifier.weight(1f))
-            OutlinedTextField(number,{number=it},label={Text(tr("رقم الهاتش","Hatch No."))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.weight(1f),singleLine=true,isError=issues.containsKey("number"),supportingText=if(issues.containsKey("number")) {{issue("number")}} else null)
+            OutlinedTextField(number,{number=it},label={Text(tr("رقم الهاتش *","Hatch No. *"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.weight(1f),singleLine=true,isError=issues.containsKey("number"),supportingText=if(issues.containsKey("number")) {{issue("number")}} else null)
         }
         issue("day")
-        SelectItem(tr("العميل","Customer"),w.items.filter{it.kind==CatalogKind.CUSTOMER&&(!it.archived||it.id==customer)},customer,{customer=it},tr("اختر","Choose"))
+        SelectItem(tr("العميل *","Customer *"),w.items.filter{it.kind==CatalogKind.CUSTOMER&&(!it.archived||it.id==customer)},customer,{customer=it},tr("اختر","Choose"))
         issue("customer")
         QuickAdd(tr("إضافة عميل","Add customer"),CatalogKind.CUSTOMER,busy,ar,addItem,{customer=it})
-        OutlinedTextField(birds,{birds=it},label={Text(tr("عدد الطيور","Flock Size"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth(),singleLine=true,isError=issues.containsKey("birds"),supportingText=if(issues.containsKey("birds")) {{issue("birds")}} else null)
-        SelectItem(tr("الطريقة","Method"),w.items.filter{it.kind==CatalogKind.METHOD&&(!it.archived||it.id==method)},method,{method=it},tr("اختر","Choose"))
+        OutlinedTextField(birds,{birds=it},label={Text(tr("عدد الطيور *","Flock Size *"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth(),singleLine=true,isError=issues.containsKey("birds"),supportingText=if(issues.containsKey("birds")) {{issue("birds")}} else null)
+        SelectItem(tr("الطريقة *","Method *"),w.items.filter{it.kind==CatalogKind.METHOD&&(!it.archived||it.id==method)},method,{method=it},tr("اختر","Choose"))
         issue("method")
         QuickAdd(tr("إضافة طريقة تحصين","Add method"),CatalogKind.METHOD,busy,ar,addItem,{method=it})
     }
@@ -509,7 +516,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     fun submit(next:Boolean,attach:Boolean=false){
         submitted=true
         val errors=HatchInputValidation.errors(w,old,day,number,customer,birds,method,amounts,ar)
-        if(errors.isNotEmpty()){error(errors.values.first());return}
+        if(errors.isNotEmpty()){attempt++;return}
         try{val r=Hatch(old?.id?:Workspace.newId(),LocalDate.parse(day),HatchInputValidation.normalized(number).toInt(),customer,HatchInputValidation.normalized(birds).toLong(),method,amounts.filterValues{it.isNotBlank()}.mapValues{HatchInputValidation.quantity(it.value)!!},notes);save(r,next,attach)}
         catch(e:Exception){error(tr("راجع بيانات العملية ثم حاول مرة أخرى.","Review the hatch details and try again."))}
     }

@@ -131,6 +131,7 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         return existing?.getString("id")?:if(create)createFolder(root.id,name,name.lowercase(java.util.Locale.ROOT)).getString("id") else null
     }
     fun location():String?=root(false)?.path
+    fun folderLink():String?=root(false)?.let{"https://drive.google.com/drive/folders/"+encode(it.id)}
     fun ensureLayout():Root{
         val root=root(true)?:error("Drive folder unavailable")
         listOf("Data","Attachments","Backups","Exports").forEach{sub(root,it,true)}
