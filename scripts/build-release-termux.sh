@@ -17,6 +17,10 @@ if [[ "${HATCH_APPCORE_PILOT:-0}" == "1" ]]; then
   test -s app/google-services.json || { echo "HatchTracker Firebase config required"; exit 1; }
   PILOT+=(-PhatchtrackerAppCorePilot=true)
 fi
+if [[ "${HATCH_ACCOUNTS_REGISTRY:-0}" == "1" ]]; then
+  test "${HATCH_APPCORE_PILOT:-0}" == "1" || { echo "Account registry requires AppCore pilot"; exit 1; }
+  PILOT+=(-PhatchtrackerAccountsRegistry=true)
+fi
 gradle --no-daemon "${PILOT[@]}" -Pandroid.aapt2FromMavenOverride="$(command -v aapt2)" :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
 APK="app/build/outputs/apk/release/app-release-unsigned.apk"
 TOOLS="$(dirname "$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -1)")"

@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val store = LocalStore(this)
         SyncWorker.install(this)
+        ScheduledBackup.install(this)
         setContent {
             var p by remember { mutableStateOf(store.read()) }
             var error by remember { mutableStateOf<String?>(null) }
@@ -185,6 +186,7 @@ class MainActivity : ComponentActivity() {
                         WorkbookSettings(workspaceStore,p.arabic)
                         RecoveryPanel(workspaceStore,p.arabic)
                         BackupPanel(workspaceStore,p.arabic)
+                        ScheduledBackupPanel(p.arabic)
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     "personalization" -> {

@@ -66,16 +66,27 @@ internal object GoogleAccountSession {
         check(BuildConfig.ACCOUNTS_REGISTRY)
         withContext(Dispatchers.IO){
             check(current(c)?.uid==account.uid){"Account changed"}
+            val user=auth(c).currentUser?:error("No verified account")
+            val claims=Tasks.await(user.getIdToken(true),20,TimeUnit.SECONDS).claims
+            check(user.uid==account.uid&&claims["email_verified"]==true&&claims["email"]==account.email){"Verified email unavailable"}
+            val verifiedName=(claims["name"] as? String).orEmpty()
             val db=FirebaseFirestore.getInstance(app(c))
             val ref=db.collection("registeredAccounts").document("hatchtracker").collection("items").document(account.uid)
             Tasks.await(db.runTransaction{tx->
                 val before=tx.get(ref)
-                val fields=mutableMapOf<String,Any>("email" to account.email,"displayName" to account.name,
+                val fields=mutableMapOf<String,Any>("email" to account.email,"displayName" to verifiedName,
                     "platform" to "android","versionCode" to BuildConfig.VERSION_CODE,"lastSeen" to FieldValue.serverTimestamp())
                 if(!before.exists())fields["firstSeen"]=FieldValue.serverTimestamp()
                 if(before.exists())tx.update(ref,fields) else tx.set(ref,fields)
                 Unit
             },25,TimeUnit.SECONDS)
+        }
+    }
+    suspend fun deleteRegistration(c:Context,account:Account){
+        check(BuildConfig.ACCOUNTS_REGISTRY)
+        withContext(Dispatchers.IO){
+            check(current(c)?.uid==account.uid){"Account changed"}
+            Tasks.await(FirebaseFirestore.getInstance(app(c)).collection("registeredAccounts").document("hatchtracker").collection("items").document(account.uid).delete(),25,TimeUnit.SECONDS)
         }
     }
 }
@@ -85,6 +96,7 @@ internal object GoogleAccountSession {
     var busy by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
     var confirm by remember{mutableStateOf(false)}
+    var deleteConfirm by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     fun login(){
         busy=true;message=""
@@ -94,7 +106,7 @@ internal object GoogleAccountSession {
             if(BuildConfig.ACCOUNTS_REGISTRY){
                 try{GoogleAccountSession.register(activity,signed)}
                 catch(e:CancellationException){throw e}
-                catch(_:Exception){message=tr("تم الدخول؛ تسجيل الحساب لدى الإدارة غير مؤكد.","Signed in; administrative account registration is unconfirmed.")}
+                catch(_:Exception){message=tr("تم الدخول؛ تسجيل الحساب لدى الإدارة غير مؤكد. يمكنك إعادة المحاولة أو المتابعة.","Signed in; administrative account registration is unconfirmed. Retry or continue.");return@launch}
             }
             onContinue()
         }catch(e:CancellationException){throw e}
@@ -108,6 +120,7 @@ internal object GoogleAccountSession {
             DetailLine(tr("البريد","Email"),account!!.email)
             Button(enabled=!busy,onClick=onContinue,modifier=Modifier.fillMaxWidth()){Text(tr("متابعة","Continue"))}
             OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{GoogleAccountSession.signOut(activity)}catch(e:CancellationException){throw e}catch(_:Exception){message=tr("تم طلب الخروج؛ تعذر مسح حالة مزود الحساب.","Signed out requested; provider state could not be cleared.")}finally{account=GoogleAccountSession.current(activity);busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل الخروج / تغيير الحساب","Sign out / change account"))}
+            if(BuildConfig.ACCOUNTS_REGISTRY)TextButton(enabled=!busy,onClick={deleteConfirm=true}){Text(tr("حذف سجل حسابي لدى الإدارة","Delete my administrative account record"))}
             if(BuildConfig.ACCOUNTS_REGISTRY)TextButton(enabled=!busy,onClick={val selected=account?:return@TextButton;busy=true;scope.launch{try{GoogleAccountSession.register(activity,selected);message=tr("تم تحديث تسجيل الحساب.","Account registration updated.")}catch(e:CancellationException){throw e}catch(_:Exception){message=tr("تعذر تأكيد تسجيل الحساب.","Account registration unconfirmed.")}finally{busy=false}}}){Text(tr("تحديث تسجيل الحساب","Refresh account registration"))}
         }else{
             Text(tr("استخدم حساب Google لاقتراح بيانات ملفك المهني، أو تابع بدون حساب.","Use Google to suggest your professional profile, or continue without an account."),style=MaterialTheme.typography.bodyMedium)
@@ -119,5 +132,6 @@ internal object GoogleAccountSession {
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
     }
+    if(deleteConfirm)AlertDialog(onDismissRequest={deleteConfirm=false},title={Text(tr("حذف سجل الحساب؟","Delete account record?"))},text={Text(tr("سيتم حذف سجل الإدارة وتسجيل الخروج. لن تحذف بيانات العمل أو حساب Google. تسجيل الدخول مجددًا قد ينشئ سجلًا جديدًا.","The administrative record will be deleted and you will be signed out. Workspace data and your Google account remain. Signing in again may create a new record."))},confirmButton={TextButton(enabled=!busy,onClick={deleteConfirm=false;val selected=account?:return@TextButton;busy=true;scope.launch{try{GoogleAccountSession.deleteRegistration(activity,selected);GoogleAccountSession.signOut(activity);message=tr("تم حذف سجل الحساب.","Account record deleted.")}catch(e:CancellationException){throw e}catch(_:Exception){message=tr("تعذر تأكيد العملية؛ تحقق قبل إعادة المحاولة.","Operation unconfirmed; verify before retrying.")}finally{account=GoogleAccountSession.current(activity);busy=false}}}){Text(tr("حذف وتسجيل الخروج","Delete & sign out"))}},dismissButton={TextButton(onClick={deleteConfirm=false}){Text(tr("إلغاء","Cancel"))}})
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text(tr("استخدام حساب Google","Use your Google account"))},text={Text(if(BuildConfig.ACCOUNTS_REGISTRY)tr("سيُستخدم الاسم والبريد لتعريف حسابك ويُسجلان لدى إدارة التطبيق مع الإصدار وتاريخ الدخول. لا تُرسل سجلات العمل أو المرفقات. يمكنك المتابعة محليًا بدلًا من ذلك.","Your name and email identify your account and are registered with app administration along with version and sign-in time. Records and attachments are not sent. You can continue locally instead.") else tr("سيُستخدم حساب Google لتعريفك واقتراح بيانات الملف المهني. لا تمنح العملية صلاحية Gmail أو Drive.","Google identifies your account and suggests profile details. This does not grant Gmail or Drive access."))},confirmButton={TextButton(onClick={confirm=false;login()}){Text(tr("متابعة","Continue"))}},dismissButton={TextButton(onClick={confirm=false}){Text(tr("إلغاء","Cancel"))}})
 }
