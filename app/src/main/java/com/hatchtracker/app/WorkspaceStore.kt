@@ -50,10 +50,11 @@ class WorkspaceStore(private val context:Context){
         if(next!=current){write(next);SyncWorker.enqueue(context)}
         next
     }
-    fun restoreEmpty(w:Workspace)=synchronized(lock){
-        check(read().pristine()){"Restore requires a new, empty workspace; existing data retained"}
-        check(MasterWorkbook(context).bound()==null){"Detach external workbook before restoring"}
-        write(WorkspaceCodec.validate(w))
+    fun restoreEmpty(w:Workspace)=MasterWorkbook(context).withUnbound{
+        synchronized(lock){
+            check(read().pristine()){"Restore requires a new, empty workspace; existing data retained"}
+            write(WorkspaceCodec.validate(w))
+        }
         SyncWorker.enqueue(context)
     }
     private fun write(w:Workspace){

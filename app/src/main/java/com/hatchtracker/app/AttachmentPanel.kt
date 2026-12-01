@@ -97,7 +97,7 @@ import java.util.UUID
     rows.forEach{a->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
         Text(a.name)
         if(a.notes.isNotBlank())Text(a.notes,style=MaterialTheme.typography.bodySmall)
-        if(a.mime.startsWith("image/"))TextButton(enabled=!running,onClick={viewing=a}){Text(tr("معاينة الصورة","Preview image"))}
+        TextButton(enabled=!running,onClick={viewing=a}){Text(tr("معاينة المرفق","Preview attachment"))}
         TextButton(enabled=!busy&&!running,onClick={noting=a;note=a.notes}){Text(tr("ملاحظات المرفق","Attachment notes"))}
         Text(if(tree!=null&&a.verifiedTree==tree)tr("تحقق المزود","Provider verified") else if(tree!=null)tr("محلي — معلق","Local — pending") else tr("محلي","Local"))
         Row{
@@ -123,7 +123,7 @@ import java.util.UUID
         text={OutlinedTextField(note,{if(it.length<=4000)note=it},label={Text(tr("الملاحظات","Notes"))},modifier=Modifier.fillMaxWidth())},
         confirmButton={TextButton(enabled=!busy,onClick={save(w.noteAttachment(a.id,note));noting=null}){Text(tr("حفظ","Save"))}},
         dismissButton={TextButton(onClick={noting=null}){Text(tr("إلغاء","Cancel"))}})}
-    viewing?.let{a->AttachmentPreview(a,ar,engine){viewing=null}}
+    viewing?.let{a->if(a.mime=="application/pdf")PdfAttachmentPreview(a,ar,engine){viewing=null} else AttachmentPreview(a,ar,engine){viewing=null}}
     if(status.isNotEmpty())Text(status)
     if(running)LinearProgressIndicator(Modifier.fillMaxWidth())
     TextButton(enabled=!busy&&!running,onClick=back){Text(tr("رجوع","Back"))}
@@ -151,5 +151,46 @@ import java.util.UUID
         when{b!=null->Image(b.asImageBitmap(),a.name,Modifier.fillMaxWidth().heightIn(max=320.dp),contentScale=ContentScale.Fit)
         failed->Text(if(ar)"تعذر عرض الصورة؛ تحقق من التخزين." else "Image unavailable; check storage.")
         else->CircularProgressIndicator()}
+    },confirmButton={TextButton(onClick=close){Text(if(ar)"إغلاق" else "Close")}})
+}
+
+/** Render only one bounded page at a time. The verified original remains untouched. */
+@Composable private fun PdfAttachmentPreview(a:Attachment,ar:Boolean,engine:AttachmentStore,close:()->Unit){
+    var page by remember(a.id){mutableIntStateOf(0)}
+    var count by remember(a.id){mutableIntStateOf(0)}
+    var bitmap by remember(a.id,page){mutableStateOf<android.graphics.Bitmap?>(null)}
+    var failed by remember(a.id,page){mutableStateOf(false)}
+    LaunchedEffect(a.id,page){
+        try{
+            val result=withContext(Dispatchers.IO){
+                val file=engine.verified(a)
+                val fd=android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                val renderer=try{android.graphics.pdf.PdfRenderer(fd)}catch(e:Exception){fd.close();throw e}
+                renderer.use{r->
+                    require(r.pageCount>0&&page in 0 until r.pageCount)
+                    r.openPage(page).use{p->
+                        val scale=minOf(1.5f,1400f/maxOf(p.width,p.height))
+                        val bmp=android.graphics.Bitmap.createBitmap((p.width*scale).toInt().coerceAtLeast(1),(p.height*scale).toInt().coerceAtLeast(1),android.graphics.Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(android.graphics.Color.WHITE)
+                        try{p.render(bmp,null,null,android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);bmp to r.pageCount}
+                        catch(e:Exception){bmp.recycle();throw e}
+                    }
+                }
+            }
+            bitmap=result.first;count=result.second
+        }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){failed=true}
+    }
+    AlertDialog(onDismissRequest=close,title={Text(a.name,maxLines=2)},text={
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            val b=bitmap
+            when{b!=null->Image(b.asImageBitmap(),a.name,Modifier.fillMaxWidth().heightIn(max=320.dp),contentScale=ContentScale.Fit)
+                failed->Text(if(ar)"تعذر عرض PDF؛ جرّب فتح الملف خارجيًا." else "PDF preview unavailable; try an external viewer.")
+                else->CircularProgressIndicator()}
+            if(count>0)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                TextButton(enabled=page>0,onClick={page--}){Text(if(ar)"السابق" else "Previous")}
+                Text((page+1).toString()+" / "+count)
+                TextButton(enabled=page+1<count,onClick={page++}){Text(if(ar)"التالي" else "Next")}
+            }
+        }
     },confirmButton={TextButton(onClick=close){Text(if(ar)"إغلاق" else "Close")}})
 }

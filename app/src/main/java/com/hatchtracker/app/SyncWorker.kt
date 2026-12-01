@@ -65,12 +65,12 @@ class SyncWorker(context:Context,params:WorkerParameters):Worker(context,params)
                 if(workbook.bound()==null||!workbook.matchesSelection(prefs.excel))pending=true
                 else {
                     // Reject stale destination selection: external binding needs explicit user confirmation.
-                    if(LocalStore(ctx).read().excel!=prefs.excel) return@synchronized Result.retry()
+                    if(LocalStore(ctx).read().excel!=prefs.excel){status("pending");return@synchronized Result.retry()}
                     try{workbook.sync(snapshot,prefs.excel)}catch(e:Exception){pending=true}
                 }
             }
             if(store.read()!=snapshot||LocalStore(ctx).read()!=prefs)pending=true
-            status(if(pending)"pending" else if(prefs.excel.target==StorageTarget.DRIVE)"provider" else "local")
+            status(if(pending)"pending" else if(prefs.excel.target==StorageTarget.DRIVE||prefs.attachments.target==StorageTarget.DRIVE)"provider" else "local")
             if(pending)Result.retry() else Result.success()
         }catch(e:Exception){status("pending");Result.retry()}
     }

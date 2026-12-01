@@ -43,6 +43,11 @@ class MasterWorkbook(private val context:Context) {
     }
     private fun digest(bytes:ByteArray)=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it.toInt() and 255)}
     fun bound():String?=prefs.getString("uri",null)
+    /** Always acquire binding lock before workspace lock. Prevent restore/sync lock inversion. */
+    internal fun <T> withUnbound(action:()->T):T=synchronized(lock){
+        check(bound()==null){"Detach external workbook before restoring"}
+        action()
+    }
     private fun selectionToken(choice:StorageChoice)=choice.target.name+"|"+choice.treeUri.orEmpty()
     fun matchesSelection(choice:StorageChoice)=prefs.getString("selection",null)==selectionToken(choice)
     fun forgetBinding(){synchronized(lock){check(!hasPending()){"Resolve or preserve pending write before changing binding"};check(prefs.edit().remove("uri").remove("selection").commit()){"Cannot clear binding"}}}

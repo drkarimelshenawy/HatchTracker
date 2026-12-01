@@ -35,7 +35,6 @@ import kotlinx.coroutines.withContext
     }
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(MasterWorkbook.MIME)){uri->
         if(uri!=null)run{
-            context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             engine.exportLocal(store.read(),uri)
             SyncWorker.enqueue(context)
         }
@@ -49,9 +48,9 @@ import kotlinx.coroutines.withContext
             Text(when(status){"local"->tr("تم تحديث النسخة المحلية","Local workbook updated");"provider"->tr("تم التحقق لدى المزود؛ الرفع السحابي غير مؤكد","Provider readback verified; cloud upload not confirmed");"pending"->tr("توجد عمليات معلقة أو ملف غير مرتبط","Pending work or workbook not linked");"running"->tr("جارٍ الحفظ","Saving");else->tr("لم يتم التحقق بعد","Not verified yet")})
             Button(enabled=!busy,onClick={run{engine.materialize(store.read())}},modifier=Modifier.fillMaxWidth()){Text(tr("إنشاء / تحديث النسخة المحلية","Create / refresh local workbook"))}
             if(binding==null&&LocalStore(context).read().excel.target==StorageTarget.DRIVE)OutlinedButton(enabled=!busy,onClick={run{engine.bindSelectedTree(store.read(),LocalStore(context).read().excel);SyncWorker.enqueue(context)}},modifier=Modifier.fillMaxWidth()){Text(tr("إنشاء أو ربط الملف في المجلد المختار","Create or link in selected folder"))}
-            else if(binding==null)OutlinedButton(enabled=!busy,onClick={picker.launch("HatchTracker.xlsx")},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ نسخة Excel في الهاتف","Save Excel copy to phone"))}
-            else OutlinedButton(enabled=!busy&&engine.matchesSelection(LocalStore(context).read().excel),onClick={run{engine.sync(store.read(),LocalStore(context).read().excel)
+            if(binding!=null)OutlinedButton(enabled=!busy&&engine.matchesSelection(LocalStore(context).read().excel),onClick={run{engine.sync(store.read(),LocalStore(context).read().excel)
                 SyncWorker.enqueue(context)}},modifier=Modifier.fillMaxWidth()){Text(tr("مزامنة / إعادة المحاولة","Sync / retry"))}
+            OutlinedButton(enabled=!busy,onClick={picker.launch("HatchTracker.xlsx")},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ نسخة مستقلة من Excel","Save independent Excel copy"))}
             if(binding!=null&&pending&&!engine.matchesSelection(LocalStore(context).read().excel))OutlinedButton(enabled=!busy,onClick={detach=true},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ الكتابة المعلقة وفصل المرجع القديم","Archive pending write and detach old binding"))}
             if(binding!=null&&!pending)OutlinedButton(enabled=!busy,onClick={detach=true},modifier=Modifier.fillMaxWidth()){Text(tr("فصل المرجع القديم (دون حذف الملف)","Detach old reference (keep file)"))}
             Text(tr("يمكن استعادة بيانات ملف متوافق من خيار الاستعادة. لا تستبدل ملفًا مستخدمًا.","Restore a compatible workbook using the recovery option. Do not replace a used workbook."),style=MaterialTheme.typography.bodySmall)
