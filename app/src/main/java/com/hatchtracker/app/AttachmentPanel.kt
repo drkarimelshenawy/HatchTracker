@@ -6,6 +6,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import android.graphics.BitmapFactory
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,6 +31,9 @@ import java.util.UUID
     var remove by remember{mutableStateOf<Attachment?>(null)}
     var capturePath by rememberSaveable{mutableStateOf("")}
     var status by remember{mutableStateOf("")}
+    var noting by remember{mutableStateOf<Attachment?>(null)}
+    var note by remember{mutableStateOf("")}
+    var viewing by remember{mutableStateOf<Attachment?>(null)}
     BackHandler(enabled=running||busy){}
     fun stage(uris:List<Uri>){
         if(uris.isEmpty()||running||busy)return
@@ -89,6 +96,9 @@ import java.util.UUID
     },modifier=Modifier.fillMaxWidth()){Text(tr("حفظ المرفقات لدى المزود / إعادة المحاولة","Save attachments to provider / retry"))}
     rows.forEach{a->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
         Text(a.name)
+        if(a.notes.isNotBlank())Text(a.notes,style=MaterialTheme.typography.bodySmall)
+        if(a.mime.startsWith("image/"))TextButton(enabled=!running,onClick={viewing=a}){Text(tr("معاينة الصورة","Preview image"))}
+        TextButton(enabled=!busy&&!running,onClick={noting=a;note=a.notes}){Text(tr("ملاحظات المرفق","Attachment notes"))}
         Text(if(tree!=null&&a.verifiedTree==tree)tr("تحقق المزود","Provider verified") else if(tree!=null)tr("محلي — معلق","Local — pending") else tr("محلي","Local"))
         Row{
             TextButton(enabled=!running,onClick={
@@ -109,8 +119,37 @@ import java.util.UUID
             TextButton(enabled=!busy&&!running,onClick={remove=a}){Text(tr("إزالة","Remove"))}
         }
     }}}
+    noting?.let{a->AlertDialog(onDismissRequest={noting=null},title={Text(tr("ملاحظات المرفق","Attachment notes"))},
+        text={OutlinedTextField(note,{if(it.length<=4000)note=it},label={Text(tr("الملاحظات","Notes"))},modifier=Modifier.fillMaxWidth())},
+        confirmButton={TextButton(enabled=!busy,onClick={save(w.noteAttachment(a.id,note));noting=null}){Text(tr("حفظ","Save"))}},
+        dismissButton={TextButton(onClick={noting=null}){Text(tr("إلغاء","Cancel"))}})}
+    viewing?.let{a->AttachmentPreview(a,ar,engine){viewing=null}}
     if(status.isNotEmpty())Text(status)
     if(running)LinearProgressIndicator(Modifier.fillMaxWidth())
     TextButton(enabled=!busy&&!running,onClick=back){Text(tr("رجوع","Back"))}
     remove?.let{a->AlertDialog(onDismissRequest={remove=null},title={Text(tr("إزالة مرجع المرفق؟","Remove attachment reference?"))},text={Text(a.name)},confirmButton={TextButton(onClick={save(w.copy(attachments=w.attachments.filterNot{it.id==a.id}));remove=null}){Text(tr("إزالة","Remove"))}},dismissButton={TextButton(onClick={remove=null}){Text(tr("إلغاء","Cancel"))}})}
+}
+
+@Composable private fun AttachmentPreview(a:Attachment,ar:Boolean,engine:AttachmentStore,close:()->Unit){
+    var bitmap by remember(a.id){mutableStateOf<android.graphics.Bitmap?>(null)}
+    var failed by remember(a.id){mutableStateOf(false)}
+    LaunchedEffect(a.id){
+        try{
+            bitmap=withContext(Dispatchers.IO){
+                val f=engine.verified(a)
+                val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                BitmapFactory.decodeFile(f.absolutePath,bounds)
+                require(bounds.outWidth>0&&bounds.outHeight>0)
+                var sample=1
+                while(maxOf(bounds.outWidth,bounds.outHeight)/sample>1600)sample*=2
+                BitmapFactory.decodeFile(f.absolutePath,BitmapFactory.Options().apply{inSampleSize=sample})?:error("Image unavailable")
+            }
+        }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){failed=true}
+    }
+    AlertDialog(onDismissRequest=close,title={Text(a.name,maxLines=2)},text={
+        val b=bitmap
+        when{b!=null->Image(b.asImageBitmap(),a.name,Modifier.fillMaxWidth().heightIn(max=320.dp),contentScale=ContentScale.Fit)
+        failed->Text(if(ar)"تعذر عرض الصورة؛ تحقق من التخزين." else "Image unavailable; check storage.")
+        else->CircularProgressIndicator()}
+    },confirmButton={TextButton(onClick=close){Text(if(ar)"إغلاق" else "Close")}})
 }

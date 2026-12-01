@@ -97,7 +97,7 @@ object PdfReport {
                 line(r.day.toString()+"  |  Hatch "+r.number+"  |  "+(names[r.customerId]?.name?:r.customerId))
                 r.consumption.forEach{(id,amount)->line("  "+(names[id]?.name?:id)+": "+amount.toPlainString()+" "+(names[id]?.unit?:""),small)}
                 if(options.notes&&r.notes.isNotBlank())line(tr("ملاحظات: ","Notes: ")+r.notes,small)
-                if(options.attachmentReferences)w.attachments.filter{it.recordId==r.id}.forEach{line(tr("مرفق: ","Attachment: ")+it.name,small)}
+                if(options.attachmentReferences)w.attachments.filter{it.recordId==r.id}.forEach{line(tr("مرفق: ","Attachment: ")+it.name+(if(options.notes&&it.notes.isNotBlank())" — "+it.notes else ""),small)}
                 if(options.photos&&context!=null)w.attachments.filter{it.recordId==r.id&&it.mime.startsWith("image/")}.forEach{a->
                     val bmp=ReportMedia.photo(context,a)
                     try{

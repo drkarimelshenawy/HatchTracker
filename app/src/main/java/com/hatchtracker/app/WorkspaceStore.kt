@@ -57,7 +57,7 @@ class WorkspaceStore(private val context:Context){
         SyncWorker.enqueue(context)
     }
     private fun write(w:Workspace){
-        val bytes=WorkspaceCodec.encode(w)
+        val bytes=WorkspaceCodec.encode(WorkspaceCodec.validate(w,portable=false))
         val s=file.startWrite()
         try{s.write(bytes);file.finishWrite(s)}catch(e:Exception){file.failWrite(s);throw e}
     }

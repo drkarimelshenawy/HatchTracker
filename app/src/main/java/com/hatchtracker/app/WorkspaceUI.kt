@@ -41,7 +41,8 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var filterProduct by remember{mutableStateOf("")}
     var filterMethod by remember{mutableStateOf("")}
     var deleting by remember{mutableStateOf<Hatch?>(null)}
-    var attaching by remember{mutableStateOf<Hatch?>(null)}
+    var attachingId by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf<String?>(null)}
+    val attaching=w?.records?.firstOrNull{it.id==attachingId}
     var search by remember(page){mutableStateOf("")}
     var customerHistory by remember{mutableStateOf<CatalogItem?>(null)}
     var detail by remember{mutableStateOf<Hatch?>(null)}
@@ -83,11 +84,11 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         }catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}}
     }
     BackHandler(enabled=busy||attaching!=null||activeCatalog!=null||newRecord||edit!=null||customerHistory!=null||detail!=null){
-        if(!busy){if(attaching!=null)attaching=null else if(detail!=null)detail=null else if(edit!=null||newRecord){edit=null;newRecord=false} else if(customerHistory!=null)customerHistory=null else activeCatalog=null}
+        if(!busy){if(attaching!=null)attachingId=null else if(detail!=null)detail=null else if(edit!=null||newRecord){edit=null;newRecord=false} else if(customerHistory!=null)customerHistory=null else activeCatalog=null}
     
     }
     if(attaching!=null){
-        AttachmentPanel(value,attaching!!,ar,busy,{updated->persist(updated)},{attaching=null},error,{w=it})
+        AttachmentPanel(value,attaching,ar,busy,{updated->persist(updated)},{attachingId=null},error,{w=it})
         return
     }
     if(!newRecord&&edit==null){
@@ -100,7 +101,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         Text(names[r.methodId]?.name.orEmpty())
         r.consumption.forEach{(id,n)->Text((names[id]?.name?:id)+": "+n.toPlainString()+" "+names[id]?.unit.orEmpty())}
         if(r.notes.isNotBlank())Text(r.notes)
-        Button(onClick={attaching=r},modifier=Modifier.fillMaxWidth()){Text(tr("المرفقات","Attachments"))}
+        Button(onClick={attachingId=r.id},modifier=Modifier.fillMaxWidth()){Text(tr("المرفقات","Attachments"))}
         OutlinedButton(onClick={detail=null;edit=r},modifier=Modifier.fillMaxWidth()){Text(tr("تعديل","Edit"))}
         TextButton(onClick={detail=null}){Text(tr("رجوع","Back"))}
         return
@@ -130,7 +131,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     if(newRecord||edit!=null){
         val current=edit
         key(editorGeneration) { HatchEditor(value,current,newDate,ar,busy,{r,next,attach->
-            try{persist(value.save(r)){edit=null;newRecord=next;newDate=r.day;editorGeneration++;if(attach)attaching=r}}catch(e:Exception){error(e.localizedMessage?:"Invalid record")}
+            try{persist(value.save(r)){edit=null;newRecord=next;newDate=r.day;editorGeneration++;if(attach)attachingId=r.id}}catch(e:Exception){error(e.localizedMessage?:"Invalid record")}
         },{edit=null;newRecord=false},error,{item,done->
             try{persist(value.save(item)){done(item.id)}}catch(e:Exception){error(e.localizedMessage?:"Invalid item")}
         }) }
@@ -204,7 +205,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
                 Text("Hatch "+r.number+" · "+(names[r.customerId]?:r.customerId))
                 Text(r.birds.toString()+" · "+(names[r.methodId]?:r.methodId))
                 TextButton(onClick={detail=r}){Text(tr("التفاصيل","Details"))}
-                TextButton(onClick={attaching=r}){Text(tr("المرفقات","Attachments")+" ("+value.attachments.count{it.recordId==r.id}+")")}
+                TextButton(onClick={attachingId=r.id}){Text(tr("المرفقات","Attachments")+" ("+value.attachments.count{it.recordId==r.id}+")")}
                 Row{TextButton(onClick={edit=r}){Text(tr("تعديل","Edit"))};TextButton(onClick={deleting=r}){Text(tr("حذف","Delete"))}}
             }}}
         }

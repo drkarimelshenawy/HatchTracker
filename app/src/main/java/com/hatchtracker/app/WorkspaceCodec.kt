@@ -17,13 +17,13 @@ object WorkspaceCodec {
             val c=r.getJSONObject("consumption")
             Hatch(r.getString("id"),LocalDate.parse(r.getString("day")),r.getInt("number"),r.getString("customer"),r.getLong("birds"),r.getString("method"),c.keys().asSequence().associateWith{BigDecimal(c.getString(it))},r.getString("notes"))
         }},root.optJSONArray("attachments")?.let{a->List(a.length()){i->a.getJSONObject(i).let{
-            Attachment(it.getString("id"),it.getString("recordId"),it.getString("name"),it.getString("mime"),it.getLong("size"),it.getString("sha256"),it.getString("relativePath"),it.optString("verifiedTree").ifBlank{null})
+            Attachment(it.getString("id"),it.getString("recordId"),it.getString("name"),it.getString("mime"),it.getLong("size"),it.getString("sha256"),it.getString("relativePath"),it.optString("verifiedTree").ifBlank{null},it.optString("notes"))
         }}}?:emptyList(),root.optJSONObject("profile")?.let{ProfessionalProfile(it.optString("engineer"),it.optString("job"),it.optString("company"),it.optString("phone"),it.optString("email"),it.optString("address"),it.optString("companyLogo"),it.optString("profilePhoto"))}?:ProfessionalProfile(),root.optJSONObject("reportDefaults")?.let{ReportOptions(it.getBoolean("identity"),it.getBoolean("notes"),it.getBoolean("detailed"),it.getBoolean("refs"),it.getBoolean("logo"),it.getBoolean("photos"))})
     }
     fun encode(w:Workspace,portable:Boolean=false):ByteArray{
         val items=JSONArray();w.items.forEach{items.put(JSONObject().put("id",it.id).put("kind",it.kind.name).put("name",it.name).put("unit",it.unit).put("archived",it.archived).put("phone",it.phone).put("address",it.address).put("notes",it.notes))}
         val rows=JSONArray();w.records.forEach{r->val c=JSONObject();r.consumption.forEach{(id,n)->c.put(id,n.toPlainString())};rows.put(JSONObject().put("id",r.id).put("day",r.day.toString()).put("number",r.number).put("customer",r.customerId).put("birds",r.birds).put("method",r.methodId).put("consumption",c).put("notes",r.notes))}
-        val attachments=JSONArray();w.attachments.forEach{a->attachments.put(JSONObject().put("id",a.id).put("recordId",a.recordId).put("name",a.name).put("mime",a.mime).put("size",a.size).put("sha256",a.sha256).put("relativePath",a.relativePath).put("verifiedTree",if(portable)"" else a.verifiedTree.orEmpty()))}
+        val attachments=JSONArray();w.attachments.forEach{a->attachments.put(JSONObject().put("id",a.id).put("recordId",a.recordId).put("name",a.name).put("mime",a.mime).put("size",a.size).put("sha256",a.sha256).put("relativePath",a.relativePath).put("verifiedTree",if(portable)"" else a.verifiedTree.orEmpty()).apply{if(a.notes.isNotEmpty())put("notes",a.notes)})}
         val p=w.profile
         val profile=JSONObject().put("engineer",p.engineer).put("job",p.job).put("company",p.company).put("phone",p.phone).put("email",p.email).put("address",p.address)
         if(p.companyLogo.isNotBlank())profile.put("companyLogo",p.companyLogo)
@@ -50,7 +50,7 @@ object WorkspaceCodec {
         require(w.attachments.map{it.id}.toSet().size==w.attachments.size)
         require(w.attachments.map{it.relativePath}.toSet().size==w.attachments.size)
         w.attachments.forEach{a->
-            require(UUID.fromString(a.id).toString()==a.id&&a.recordId in ids)
+            require(UUID.fromString(a.id).toString()==a.id&&a.recordId in ids&&a.notes.length<=4000)
             require(a.sha256.matches(Regex("[0-9a-f]{64}"))&&a.size in 1L..(32L*1024*1024))
             require(a.mime.startsWith("image/")||a.mime=="application/pdf")
             val path=a.relativePath.split("/")

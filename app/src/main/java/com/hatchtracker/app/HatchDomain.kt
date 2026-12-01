@@ -7,7 +7,7 @@ import java.util.UUID
 enum class CatalogKind { CUSTOMER, PRODUCT, METHOD }
 data class CatalogItem(val id:String,val kind:CatalogKind,val name:String,val unit:String="",val archived:Boolean=false,val phone:String="",val address:String="",val notes:String="")
 data class Hatch(val id:String,val day:LocalDate,val number:Int,val customerId:String,val birds:Long,val methodId:String,val consumption:Map<String,BigDecimal>,val notes:String="")
-data class Attachment(val id:String,val recordId:String,val name:String,val mime:String,val size:Long,val sha256:String,val relativePath:String,val verifiedTree:String?=null)
+data class Attachment(val id:String,val recordId:String,val name:String,val mime:String,val size:Long,val sha256:String,val relativePath:String,val verifiedTree:String?=null,val notes:String="")
 data class ProfessionalProfile(val engineer:String="",val job:String="",val company:String="",val phone:String="",val email:String="",val address:String="",val companyLogo:String="",val profilePhoto:String="") {
     fun media()=listOf(companyLogo,profilePhoto).filter{it.isNotBlank()}.distinct()
 }
@@ -32,6 +32,11 @@ data class Workspace(val items:List<CatalogItem>,val records:List<Hatch>,val att
         if(existing!=null||attachments.any{it.recordId==a.recordId&&it.sha256==a.sha256&&it.size==a.size})return this
         require(attachments.none{it.relativePath==a.relativePath}){"Attachment path collision"}
         return copy(attachments=attachments+a)
+    }
+    fun noteAttachment(id:String,notes:String):Workspace {
+        require(notes.length<=4000){"Attachment note too long"}
+        require(attachments.any{it.id==id}){"Attachment not found"}
+        return copy(attachments=attachments.map{if(it.id==id)it.copy(notes=notes) else it})
     }
     fun moveProduct(id:String,delta:Int):Workspace {
         require(delta==1||delta==-1)
