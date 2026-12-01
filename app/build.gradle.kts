@@ -20,6 +20,7 @@ android {
         versionName = "1.0.0"
         buildConfigField("boolean", "APPCORE_PILOT", pilotRequested.toString())
     }
+    testOptions { unitTests.all { it.systemProperty("hatchtracker.qa.samples", layout.buildDirectory.dir("qa-samples").get().asFile.absolutePath) } }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

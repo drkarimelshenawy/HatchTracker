@@ -22,6 +22,10 @@ jobs:
           gradle-version: '8.9'
       - name: Build, unit test and lint
         run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Independently validate generated Excel samples
+        run: |
+          python -m pip install --disable-pip-version-check openpyxl==3.1.5 pillow==11.3.0
+          python scripts/verify-xlsx-samples.py
       - name: Verify QA APK identity, signature and digest
         shell: bash
         run: |
@@ -38,6 +42,22 @@ jobs:
         with:
           name: HatchTracker-foundation-debug
           path: app/build/outputs/apk/debug/
+          if-no-files-found: error
+      - name: Prepare source and test delivery kit
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p delivery
+          git archive --format=zip --prefix=HatchTracker/ HEAD > delivery/HatchTracker-source.zip
+          cp -r app/build/qa-samples delivery/
+          cp app/build/outputs/apk/debug/{app-debug.apk,SHA256SUMS,signer.txt,badging.txt,QA-NOTICE.txt} delivery/
+          cp docs/DEVICE-ACCEPTANCE.md delivery/
+          git rev-parse HEAD > delivery/COMMIT.txt
+          (cd delivery && sha256sum HatchTracker-source.zip app-debug.apk > DELIVERY-SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HatchTracker-QA-delivery
+          path: delivery/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
