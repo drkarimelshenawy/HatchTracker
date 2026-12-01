@@ -4,7 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 val pilotRequested = providers.gradleProperty("hatchtrackerAppCorePilot").orNull == "true"
-val accountsRegistry = providers.gradleProperty("hatchtrackerAccountsRegistry").orNull == "true"
+val accountsRegistry = providers.gradleProperty("hatchtrackerAccountsRegistry").orNull?.let { value ->
+    require(value in listOf("true","false")) { "Invalid account registry setting" }; value == "true"
+} ?: pilotRequested
 require(!accountsRegistry || pilotRequested) { "Account registry requires the configured AppCore pilot" }
 if (pilotRequested) {
     val config = file("google-services.json")

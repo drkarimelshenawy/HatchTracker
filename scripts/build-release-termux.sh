@@ -17,7 +17,9 @@ if [[ "${HATCH_APPCORE_PILOT:-0}" == "1" ]]; then
   test -s app/google-services.json || { echo "HatchTracker Firebase config required"; exit 1; }
   PILOT+=(-PhatchtrackerAppCorePilot=true)
 fi
-if [[ "${HATCH_ACCOUNTS_REGISTRY:-0}" == "1" ]]; then
+if [[ "${HATCH_ACCOUNTS_REGISTRY:-}" == "0" ]]; then
+  PILOT+=(-PhatchtrackerAccountsRegistry=false)
+elif [[ "${HATCH_ACCOUNTS_REGISTRY:-}" == "1" ]]; then
   test "${HATCH_APPCORE_PILOT:-0}" == "1" || { echo "Account registry requires AppCore pilot"; exit 1; }
   PILOT+=(-PhatchtrackerAccountsRegistry=true)
 fi
