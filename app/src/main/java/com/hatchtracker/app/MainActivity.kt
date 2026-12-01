@@ -155,7 +155,7 @@ class MainActivity : ComponentActivity() {
                     "updates" -> {
                         Heading(tr("التحقق من التحديثات","Check for updates"))
                         Text(tr("الإصدار الحالي","Installed version")+": "+BuildConfig.VERSION_NAME)
-                        Text(tr("اتصال AppCore غير مفعّل في نسخة التأسيس. لم يتم التحقق من تحديثات.","AppCore is not enabled in the foundation build. No update check was performed."))
+                        AppCoreUpdatePanel(p.arabic)
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     else -> {
