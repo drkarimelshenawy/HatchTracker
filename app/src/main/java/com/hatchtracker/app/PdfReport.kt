@@ -11,9 +11,11 @@ import java.math.BigDecimal
 
 /** A4 landscape, actual text PDF, page headers and repeated report context. */
 object PdfReport {
-    fun make(w:Workspace,rows:List<Hatch>,from:String,to:String,ar:Boolean,options:ReportOptions=ReportOptions()):ByteArray {
+    fun make(w:Workspace,rows:List<Hatch>,from:String,to:String,ar:Boolean,options:ReportOptions=ReportOptions(),context:android.content.Context?=null):ByteArray {
         fun tr(a:String,b:String)=if(ar)a else b
         val pdf=PdfDocument()
+        val logoBytes=context?.let{ReportMedia.logo(it,w,options)}
+        val logo=logoBytes?.let{android.graphics.BitmapFactory.decodeByteArray(it,0,it.size)}
         val width=842;val height=595;val margin=36;val contentWidth=width-margin*2
         var n=0
         var page:PdfDocument.Page?=null
@@ -29,6 +31,7 @@ object PdfReport {
         fun finish(){val p=page?:return;draw("HatchTracker  |  "+tr("صفحة","Page")+" "+n,small,height-26);pdf.finishPage(p);page=null}
         fun start(){
             n++;page=pdf.startPage(PdfDocument.PageInfo.Builder(width,height,n).create());y=margin
+            if(logo!=null){val ratio=minOf(160f/logo.width,54f/logo.height);val rw=logo.width*ratio;val rh=logo.height*ratio;page!!.canvas.drawBitmap(logo,null,android.graphics.RectF(margin.toFloat(),y.toFloat(),margin+rw,y+rh),Paint(Paint.FILTER_BITMAP_FLAG));y+=rh.toInt()+6}
             y+=draw("HatchTracker — "+tr("تقرير التحصين","Vaccination report"),title,y)+5
             y+=draw(from+"  —  "+to,small,y)+4
             val identity=listOf(w.profile.company,w.profile.engineer,w.profile.job).filter{it.isNotBlank()}.joinToString(" | ").take(220)
@@ -59,10 +62,22 @@ object PdfReport {
                 r.consumption.forEach{(id,amount)->line("  "+(names[id]?.name?:id)+": "+amount.toPlainString()+" "+(names[id]?.unit?:""),small)}
                 if(options.notes&&r.notes.isNotBlank())line(tr("ملاحظات: ","Notes: ")+r.notes,small)
                 if(options.attachmentReferences)w.attachments.filter{it.recordId==r.id}.forEach{line(tr("مرفق: ","Attachment: ")+it.name,small)}
+                if(options.photos&&context!=null)w.attachments.filter{it.recordId==r.id&&it.mime.startsWith("image/")}.forEach{a->
+                    val bmp=ReportMedia.photo(context,a)
+                    try{
+                        val scale=minOf(contentWidth.toFloat()/bmp.width,190f/bmp.height)
+                        val dw=bmp.width*scale;val dh=bmp.height*scale
+                        if(y+dh+30>height-50){finish();start()}
+                        line(a.name,small)
+                        if(y+dh>height-50){finish();start()}
+                        page!!.canvas.drawBitmap(bmp,null,android.graphics.RectF(margin.toFloat(),y.toFloat(),margin+dw,y+dh),Paint(Paint.FILTER_BITMAP_FLAG))
+                        y+=dh.toInt()+8
+                    }finally{bmp.recycle()}
+                }
             }
             }
             finish()
             return ByteArrayOutputStream().use{pdf.writeTo(it);it.toByteArray()}
-        }finally{if(page!=null)finish();pdf.close()}
+        }finally{if(page!=null)finish();pdf.close();logo?.recycle()}
     }
 }

@@ -33,7 +33,7 @@ object Workbook {
         }else ""
         return "<worksheet xmlns=\"$NS\"><sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><cols><col min=\"1\" max=\"$width\" width=\"23\" customWidth=\"1\"/></cols><sheetData>$body$total</sheetData><autoFilter ref=\"A1:${col(width-1)}${s.rows.size.coerceAtLeast(1)}\"/><pageMargins left=\"0.3\" right=\"0.3\" top=\"0.5\" bottom=\"0.5\" header=\"0.2\" footer=\"0.2\"/><pageSetup paperSize=\"9\" orientation=\"landscape\"/></worksheet>"
     }
-    fun make(w:Workspace,rows:List<Hatch> = w.records,report:Boolean=false,options:ReportOptions=ReportOptions(),period:String=""):ByteArray{
+    fun make(w:Workspace,rows:List<Hatch> = w.records,report:Boolean=false,options:ReportOptions=ReportOptions(),period:String="",logo:ByteArray?=null):ByteArray{
         val products=w.items.filter{it.kind==CatalogKind.PRODUCT}
         val productIds=Workspace.originalProducts.indices.map{"product-"+(it+1)}
         val ordered=productIds.map{id->products.first{it.id==id}}+products.filter{it.id !in productIds}
@@ -56,18 +56,35 @@ object Workbook {
                 (if(options.attachmentReferences)listOf(Sheet("Attachments",refs)) else emptyList())
         }
         else listOf(Sheet("Records",records),Sheet("Customers",catalogue(CatalogKind.CUSTOMER)),Sheet("Products",catalogue(CatalogKind.PRODUCT)),Sheet("Methods",catalogue(CatalogKind.METHOD)),Sheet("Profile",listOf(listOf("Key","Value"),listOf("Engineer",w.profile.engineer),listOf("Job",w.profile.job),listOf("Company",w.profile.company),listOf("Phone",w.profile.phone),listOf("Email",w.profile.email),listOf("Address",w.profile.address))),Sheet("Settings",listOf(listOf("Key","Value"),listOf("Schema",1))),Sheet("Attachments",listOf(listOf("Attachment ID","Record ID","Relative Path","MIME","SHA256","Size","Name"))+w.attachments.filter{a->w.records.any{it.id==a.recordId}}.map{a->listOf(a.id,a.recordId,a.relativePath,a.mime,a.sha256,a.size,a.name)}),Sheet("Summary",summary),Sheet("_Recovery",listOf(listOf("HatchTracker portable recovery v1"))+java.util.Base64.getEncoder().encodeToString(WorkspaceCodec.encode(w,true)).chunked(24000).map{listOf(it)},hidden=true))
+        val reportLogo=logo?.takeIf{report}?.also{require(it.size in 24..(8*1024*1024)&&it.copyOfRange(0,8).contentEquals(byteArrayOf(-119,80,78,71,13,10,26,10)))}
         val out=ByteArrayOutputStream()
         ZipOutputStream(out).use{z->
             fun add(path:String,xml:String){val e=ZipEntry(path);e.time=946684800000L;z.putNextEntry(e);z.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"+xml).toByteArray(Charsets.UTF_8));z.closeEntry()}
             val parts=sheets.indices.joinToString(""){i->"<Override PartName=\"/xl/worksheets/sheet${i+1}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"}
-            add("[Content_Types].xml","<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>$parts</Types>")
+            add("[Content_Types].xml","<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>$parts${if(reportLogo!=null) "<Default Extension=\"png\" ContentType=\"image/png\"/><Override PartName=\"/xl/drawings/drawing1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>" else ""}</Types>")
             add("_rels/.rels","<Relationships xmlns=\"$PKG\"><Relationship Id=\"rId1\" Type=\"$R/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")
             val namesXml=sheets.mapIndexed{i,s->"<sheet name=\"${s.name}\" sheetId=\"${i+1}\" r:id=\"rId${i+1}\"${if(s.hidden) " state=\"hidden\"" else ""}/>"}.joinToString("")
             add("xl/workbook.xml","<workbook xmlns=\"$NS\" xmlns:r=\"$R\"><sheets>$namesXml</sheets><calcPr fullCalcOnLoad=\"1\"/></workbook>")
             val rels=sheets.indices.joinToString(""){i->"<Relationship Id=\"rId${i+1}\" Type=\"$R/worksheet\" Target=\"worksheets/sheet${i+1}.xml\"/>"}
             add("xl/_rels/workbook.xml.rels","<Relationships xmlns=\"$PKG\">$rels<Relationship Id=\"rId${sheets.size+1}\" Type=\"$R/styles\" Target=\"styles.xml\"/></Relationships>")
             add("xl/styles.xml","<styleSheet xmlns=\"$NS\"><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><color rgb=\"FFFFFFFF\"/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF102B3B\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyAlignment=\"1\"><alignment wrapText=\"1\"/></xf></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>")
-            sheets.forEachIndexed{i,s->add("xl/worksheets/sheet${i+1}.xml",sheet(s))}
+            sheets.forEachIndexed{i,s->
+                val xml=sheet(s)
+                add("xl/worksheets/sheet${i+1}.xml",if(i==0&&reportLogo!=null)xml.replace("</worksheet>","<drawing xmlns:r=\"$R\" r:id=\"rId1\"/></worksheet>") else xml)
+            }
+            if(reportLogo!=null){
+                val header=java.nio.ByteBuffer.wrap(reportLogo)
+                val width=header.getInt(16);val height=header.getInt(20)
+                require(width in 1..10000&&height in 1..10000)
+                val scale=minOf(260.0/width,130.0/height)
+                val cx=(width*scale*9525).toLong();val cy=(height*scale*9525).toLong()
+                val xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
+                val a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                add("xl/worksheets/_rels/sheet1.xml.rels","<Relationships xmlns=\"$PKG\"><Relationship Id=\"rId1\" Type=\"$R/drawing\" Target=\"../drawings/drawing1.xml\"/></Relationships>")
+                add("xl/drawings/_rels/drawing1.xml.rels","<Relationships xmlns=\"$PKG\"><Relationship Id=\"rId1\" Type=\"$R/image\" Target=\"../media/logo.png\"/></Relationships>")
+                add("xl/drawings/drawing1.xml","<xdr:wsDr xmlns:xdr=\"$xdr\" xmlns:a=\"$a\" xmlns:r=\"$R\"><xdr:oneCellAnchor><xdr:from><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx=\"$cx\" cy=\"$cy\"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"1\" name=\"Report logo\"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"$cx\" cy=\"$cy\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>")
+                val e=ZipEntry("xl/media/logo.png");e.time=946684800000L;z.putNextEntry(e);z.write(reportLogo);z.closeEntry()
+            }
         }
         return out.toByteArray()
     }
