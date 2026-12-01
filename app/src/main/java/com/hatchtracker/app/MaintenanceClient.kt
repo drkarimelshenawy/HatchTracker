@@ -1,0 +1,59 @@
+package com.hatchtracker.app
+import android.content.Context
+import java.net.URL
+import java.net.HttpURLConnection
+import org.json.JSONObject
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.*
+
+internal data class MaintenancePolicy(val revision:Long,val expiresAt:Long,val maintenance:Boolean)
+internal object MaintenanceContract{
+    fun parse(raw:String,now:Long):MaintenancePolicy{
+        val j=JSONObject(raw)
+        require(j.keys().asSequence().toSet()==setOf("schemaVersion","projectId","platform","revision","expiresAt","maintenance","flags"))
+        require(j.getInt("schemaVersion")==1&&j.getString("projectId")=="hatchtracker"&&j.getString("platform")=="android")
+        val revision=j.getLong("revision");val expiry=j.getLong("expiresAt")
+        require(revision>0&&expiry>now&&expiry<=now+86400000L)
+        require(j.getJSONObject("flags").length()<=50)
+        return MaintenancePolicy(revision,expiry,j.getBoolean("maintenance"))
+    }
+}
+class MaintenanceClient(context:Context){
+    private val prefs=context.getSharedPreferences("maintenance-v1",Context.MODE_PRIVATE)
+    internal fun read():MaintenancePolicy?{
+        val now=System.currentTimeMillis()
+        val cached=runCatching{MaintenanceContract.parse(prefs.getString("payload","").orEmpty(),now)}.getOrNull()
+        return try{
+            val c=URL("https://appcore-poc.dr-karimelshenawy.workers.dev/api/v1/apps/hatchtracker/android/config").openConnection() as HttpURLConnection
+            try{
+                c.instanceFollowRedirects=false;c.connectTimeout=5000;c.readTimeout=5000;c.useCaches=false
+                if(c.responseCode!=200)throw java.io.IOException("Config unavailable")
+                val raw=c.inputStream.use{i->val out=java.io.ByteArrayOutputStream();val b=ByteArray(4096);while(true){val n=i.read(b);if(n<0)break;require(out.size()+n<=32768);out.write(b,0,n)};out.toString("UTF-8")}
+                val value=MaintenanceContract.parse(raw,now)
+                val previous=prefs.getLong("revision",0)
+                require(value.revision>=previous)
+                if(value.revision==previous&&cached!=null)require(value==cached)
+                prefs.edit().putLong("revision",value.revision).putString("payload",raw).apply()
+                value
+            }finally{c.disconnect()}
+        }catch(e:Exception){cached}
+    }
+}
+@Composable fun MaintenanceBanner(ar:Boolean){
+    val ctx=LocalContext.current
+    var active by remember{mutableStateOf(false)}
+    LaunchedEffect(Unit){
+        val policy=withContext(Dispatchers.IO){MaintenanceClient(ctx).read()}
+        active=policy?.maintenance==true
+        if(active&&policy!=null){delay((policy.expiresAt-System.currentTimeMillis()).coerceAtLeast(0));active=false}
+    }
+    if(active)OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+        Text(if(ar)"تنويه صيانة" else "Maintenance notice",style=MaterialTheme.typography.titleMedium)
+        Text(if(ar)"توجد صيانة بخدمات التطبيق. يمكنك الاستمرار في استخدام بياناتك المحلية." else "App services are undergoing maintenance. Local data remains available.")
+    }}
+}

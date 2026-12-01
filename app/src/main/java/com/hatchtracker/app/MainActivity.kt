@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
                         StorageOptions(p,save,::choose)
                         WorkbookSettings(workspaceStore,p.arabic)
                         RecoveryPanel(workspaceStore,p.arabic)
+                        BackupPanel(workspaceStore,p.arabic)
                         LinkRow(tr("الملف التعريفي المهني","Professional profile")){page="profile"}
                         LinkRow(tr("التحقق من التحديثات","Check for updates")){page="updates"}
                         LinkRow(tr("عن التطبيق","About")){page="about"}
@@ -161,6 +162,7 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     else -> {
+                        MaintenanceBanner(p.arabic)
                         BrandLogo()
                         Heading("HatchTracker")
                         WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error)
