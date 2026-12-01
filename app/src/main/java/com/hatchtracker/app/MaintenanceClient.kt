@@ -19,7 +19,7 @@ internal object MaintenanceContract{
         require(j.getInt("schemaVersion")==1&&j.getString("projectId")=="hatchtracker"&&j.getString("platform")=="android")
         val revision=j.getLong("revision");val expiry=j.getLong("expiresAt")
         require(revision>0&&expiry>now&&expiry<=now+86400000L)
-        require(j.getJSONObject("flags").length()<=50)
+        require(j.getJSONObject("flags").length()==0){"HatchTracker does not use feature flags"}
         return MaintenancePolicy(revision,expiry,j.getBoolean("maintenance"))
     }
 }
@@ -48,9 +48,14 @@ class MaintenanceClient(context:Context){
     val ctx=LocalContext.current
     var active by remember{mutableStateOf(false)}
     LaunchedEffect(Unit){
-        val policy=withContext(Dispatchers.IO){MaintenanceClient(ctx).read()}
-        active=policy?.maintenance==true
-        if(active&&policy!=null){delay((policy.expiresAt-System.currentTimeMillis()).coerceAtLeast(0));active=false}
+        val client=MaintenanceClient(ctx)
+        while(true){
+            val policy=withContext(Dispatchers.IO){client.read()}
+            active=policy?.maintenance==true
+            val remaining=policy?.let{(it.expiresAt-System.currentTimeMillis()).coerceAtLeast(1000L)}?:300000L
+            delay(minOf(300000L,remaining))
+            if(policy!=null&&policy.expiresAt<=System.currentTimeMillis())active=false
+        }
     }
     if(active)OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
         Text(if(ar)"تنويه صيانة" else "Maintenance notice",style=MaterialTheme.typography.titleMedium)

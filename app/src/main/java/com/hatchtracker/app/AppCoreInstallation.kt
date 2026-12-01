@@ -38,6 +38,8 @@ import kotlinx.coroutines.delay
 object AppCoreInstallation {
     private val executor=Executors.newSingleThreadExecutor()
     private val busy=AtomicBoolean(false)
+    private val refreshAgain=AtomicBoolean(false)
+    private val refreshLock=Any()
     @Volatile private var lastAttempt=-600000L
     private const val topic="appcore_v2_hatchtracker_android"
     private const val channel="ht_updates_v2"
@@ -52,14 +54,17 @@ object AppCoreInstallation {
     fun notificationStatus(c:Context)=prefs(c).getString("push","").orEmpty()
     fun setConsent(c:Context,value:Boolean){
         check(prefs(c).edit().putBoolean("notifications",value).commit())
+        if(!value)c.getSystemService(NotificationManager::class.java).cancelAll()
         refresh(c,true)
     }
     fun refresh(context:Context,force:Boolean=false){
         if(!configured())return
         val now=SystemClock.elapsedRealtime()
-        if(!force&&now-lastAttempt<300000L)return
-        if(!busy.compareAndSet(false,true))return
-        lastAttempt=now
+        synchronized(refreshLock){
+            if(!force&&now-lastAttempt<300000L)return
+            if(!busy.compareAndSet(false,true)){if(force)refreshAgain.set(true);return}
+            lastAttempt=now
+        }
         val c=context.applicationContext
         executor.execute{
             try{
@@ -90,10 +95,10 @@ object AppCoreInstallation {
                         val token=Tasks.await(messaging.token,20,TimeUnit.SECONDS)
                         require(token.length in 20..4096)
                         if(!enabled(c))throw IllegalStateException("Consent changed")
+                        // Journal the version before subscription: opt-out can clean up even after a partial failure.
+                        check(p.edit().putInt("subscribedVersion",BuildConfig.VERSION_CODE).commit())
                         Tasks.await(messaging.subscribeToTopic(topic+"_all"),20,TimeUnit.SECONDS)
                         Tasks.await(messaging.subscribeToTopic(topic+"_v"+BuildConfig.VERSION_CODE),20,TimeUnit.SECONDS)
-                        // Persist version immediately so retries can remove an obsolete topic.
-                        p.edit().putInt("subscribedVersion",BuildConfig.VERSION_CODE).apply()
                         if(!enabled(c))throw IllegalStateException("Consent changed")
                         Tasks.await(push.set(mapOf("platform" to "android","versionCode" to BuildConfig.VERSION_CODE,"token" to token,"updatedAt" to FieldValue.serverTimestamp())),20,TimeUnit.SECONDS)
                         p.edit().putString("push","accepted").apply()
@@ -108,25 +113,24 @@ object AppCoreInstallation {
                     }
                 }catch(e:Exception){p.edit().putString("push","pending").apply()}
             }catch(e:Exception){prefs(c).edit().putString("registration","pending").apply()}
-            finally{busy.set(false)}
+            finally{
+                val again=synchronized(refreshLock){busy.set(false);refreshAgain.getAndSet(false)}
+                if(again)refresh(c,true)
+            }
         }
     }
     private fun createChannel(c:Context){
         c.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel,"HatchTracker — Updates & News",NotificationManager.IMPORTANCE_DEFAULT))
     }
     @Synchronized fun receive(c:Context,message:RemoteMessage){
-        if(!configured()||!enabled(c)||message.data["projectId"]!="hatchtracker")return
-        val id=message.data["appcoreNotificationId"]?:return
-        if(!id.matches(Regex("[A-Za-z0-9_-]{1,128}")))return
-        val targetVersion=message.data["versionCode"]?.toIntOrNull()
-        if(targetVersion!=null&&targetVersion!=0&&targetVersion!=BuildConfig.VERSION_CODE)return
-        val title=message.data["title"]?.take(80)?:return
-        val body=message.data["body"]?.take(400)?:return
-        if(title.isBlank()||body.isBlank())return
-        val p=prefs(c);val seen=p.getStringSet("seen",emptySet()).orEmpty().toMutableSet()
-        if(!seen.add(id))return
-        if(seen.size>256)seen.remove(seen.first{it!=id})
-        if(!p.edit().putStringSet("seen",seen).commit())return
+        if(!configured()||!enabled(c))return
+        val notice=NotificationContract.parse(message.data,BuildConfig.VERSION_CODE)?:return
+        val (id,title,body)=notice
+        val p=prefs(c)
+        val prior=runCatching{val a=org.json.JSONArray(p.getString("seenOrdered","[]"));List(a.length()){a.getString(it)}}.getOrDefault(emptyList())
+        val legacy=p.getStringSet("seen",emptySet()).orEmpty().sorted()
+        val next=NotificationContract.remember((legacy+prior).distinct(),id)?:return
+        if(!p.edit().putString("seenOrdered",org.json.JSONArray(next).toString()).remove("seen").commit())return
         createChannel(c)
         val open=PendingIntent.getActivity(c,id.hashCode(),Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n=NotificationCompat.Builder(c,channel).setSmallIcon(R.drawable.ht_notification).setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setAutoCancel(true).setContentIntent(open).build()

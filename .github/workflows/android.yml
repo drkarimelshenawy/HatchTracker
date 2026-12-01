@@ -22,8 +22,18 @@ jobs:
           gradle-version: '8.9'
       - name: Build, unit test and lint
         run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
-      - name: Verify QA package digest
-        run: sha256sum app/build/outputs/apk/debug/app-debug.apk > app/build/outputs/apk/debug/SHA256SUMS
+      - name: Verify QA APK identity, signature and digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          TOOLS="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -n "$TOOLS"
+          "$TOOLS" verify --verbose --print-certs "$APK" > app/build/outputs/apk/debug/signer.txt
+          "$(dirname "$TOOLS")/aapt" dump badging "$APK" > app/build/outputs/apk/debug/badging.txt
+          grep -q "^package: name='com.hatchtracker.app'" app/build/outputs/apk/debug/badging.txt
+          (cd app/build/outputs/apk/debug && sha256sum app-debug.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+          printf '%s\n' 'QA/debug certificate only; not an approved production signer.' > app/build/outputs/apk/debug/QA-NOTICE.txt
       - uses: actions/upload-artifact@v4
         with:
           name: HatchTracker-foundation-debug
