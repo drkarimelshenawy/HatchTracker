@@ -26,7 +26,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
 @Composable fun CatalogLinks(ar:Boolean,open:(CatalogKind)->Unit){
     CatalogKind.entries.forEach{k->OutlinedButton(onClick={open(k)},modifier=Modifier.fillMaxWidth()){Text(kindLabel(k,ar))}}
 }
-@Composable fun WorkspaceUI(store:WorkspaceStore,ar:Boolean,page:String,kind:CatalogKind?,back:()->Unit,error:(String)->Unit){
+@Composable fun WorkspaceUI(store:WorkspaceStore,ar:Boolean,page:String,kind:CatalogKind?,back:()->Unit,error:(String)->Unit,editingChanged:(Boolean)->Unit={}){
     fun tr(a:String,b:String)=if(ar)a else b
     var w by remember(store){mutableStateOf<Workspace?>(null)}
     var loadError by remember(store){mutableStateOf(false)}
@@ -44,6 +44,9 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var deleting by remember{mutableStateOf<Hatch?>(null)}
     var attaching by remember{mutableStateOf<Hatch?>(null)}
     var search by remember(page){mutableStateOf("")}
+    val isEditing=busy||attaching!=null||activeCatalog!=null||newRecord||edit!=null
+    SideEffect{editingChanged(isEditing)}
+    DisposableEffect(Unit){onDispose{editingChanged(false)}}
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
     LaunchedEffect(store){try{w=withContext(Dispatchers.IO){store.read()}}catch(e:Exception){loadError=true;error(e.localizedMessage?:"Read failed")}}

@@ -66,6 +66,35 @@ class MasterWorkbook(private val context:Context) {
         check(prefs.edit().putString("uri",uri.toString()).putString("selection",selectionToken(selection)).putString("pendingHash",digest(target)).commit()){"Binding journal failed"}
         finishPending(uri)
     }
+    /** Create or recover the exact file in the explicitly selected tree; never create duplicates. */
+    fun bindSelectedTree(workspace:Workspace,selection:StorageChoice)=synchronized(lock){
+        check(selection.target==StorageTarget.DRIVE && !selection.treeUri.isNullOrBlank())
+        check(bound()==null){"Existing binding retained"}
+        val tree=Uri.parse(selection.treeUri)
+        val access=resolver.persistedUriPermissions.any{it.uri==tree&&it.isReadPermission&&it.isWritePermission}
+        check(access){"Persistent tree permission required"}
+        val journal=SafJournal(context,tree)
+        val uri=journal.child(journal.root(),"HatchTracker.xlsx",MIME,true)?:throw IOException("Workbook unavailable")
+        val before=provider(uri)
+        if(before.isEmpty()){
+            val target=materialize(workspace)
+            atomic(expected,before);atomic(pending,target)
+            check(prefs.edit().putString("uri",uri.toString()).putString("selection",selectionToken(selection)).putString("pendingHash",digest(target)).commit())
+            finishPending(uri)
+        }else{
+            val imported=WorkbookRecovery.restore(before)
+            check(WorkspaceCodec.encode(imported,true).contentEquals(WorkspaceCodec.encode(workspace,true))){"Existing workbook contains different data. Use recovery in an empty workspace; no overwrite."}
+            atomic(expected,before)
+            check(prefs.edit().putString("uri",uri.toString()).putString("selection",selectionToken(selection)).commit())
+        }
+        Unit
+    }
+    fun exportLocal(workspace:Workspace,uri:Uri)=synchronized(lock){
+        val bytes=materialize(workspace)
+        check(provider(uri).isEmpty()){"Destination is not empty; no overwrite"}
+        (resolver.openOutputStream(uri,"wt")?:throw IOException("No output stream")).use{it.write(bytes);it.flush()}
+        check(provider(uri).contentEquals(bytes)){"Workbook readback mismatch"}
+    }
     private fun finishPending(uri:Uri){
         val hash=prefs.getString("pendingHash",null)?:return
         val target=get(pending)?:throw IOException("Pending workbook missing")

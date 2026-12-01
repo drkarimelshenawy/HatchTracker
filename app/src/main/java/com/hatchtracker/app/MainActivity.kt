@@ -95,7 +95,10 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = directory != null || page != "home" || (!p.completed && p.step>0)) {
             if(directory!=null) directory=null else if(page!="home") page="home" else save(p.copy(step=p.step-1))
         }
-        Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+        var editingWorkspace by remember { mutableStateOf(false) }
+        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        key(page,workingPage,directory,p.completed,p.step){
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement=Arrangement.spacedBy(14.dp)) {
             val kind=directory
             if(kind!=null) {
@@ -165,11 +168,20 @@ class MainActivity : ComponentActivity() {
                         MaintenanceBanner(p.arabic)
                         BrandLogo()
                         Heading("HatchTracker")
-                        WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceEvenly){TextButton(onClick={workingPage="home"}){Text(tr("الرئيسية","Home"))};TextButton(onClick={workingPage="records"}){Text(tr("السجلات","Records"))};TextButton(onClick={workingPage="reports"}){Text(tr("التقارير","Reports"))};TextButton(onClick={page="settings"}){Text(tr("الإعدادات","Settings"))}}
+                        WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error,{editingWorkspace=it})
+
                     }
                 }
             }
+        }
+        }
+        if(p.completed&&directory==null&&page=="home"&&!editingWorkspace){
+            NavigationBar {
+                listOf("home" to tr("الرئيسية","Home"),"records" to tr("السجلات","Records"),"reports" to tr("التقارير","Reports"),"settings" to tr("الإعدادات","Settings")).forEach{(key,label)->
+                    NavigationBarItem(selected=workingPage==key,onClick={if(key=="settings")page="settings" else workingPage=key},icon={Text(when(key){"home"->"⌂";"records"->"▤";"reports"->"▥";else->"⚙"})},label={Text(label,maxLines=1)})
+                }
+            }
+        }
         }
     }
 }
