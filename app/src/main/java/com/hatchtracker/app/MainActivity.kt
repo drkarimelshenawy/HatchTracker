@@ -102,13 +102,18 @@ class MainActivity : ComponentActivity() {
         }
         var editingWorkspace by remember { mutableStateOf(false) }
         var addRequested by rememberSaveable{mutableStateOf(false)}
-        val showFab=p.completed&&directory==null&&page=="home"&&!editingWorkspace&&workingPage in listOf("home","records")
+        val showFab=p.completed&&directory==null&&page=="home"&&!editingWorkspace&&workingPage=="records"
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        if(p.completed&&directory==null&&page in listOf("home","settings")&&!editingWorkspace){
+            var engineer by remember{mutableStateOf("")}
+            LaunchedEffect(page,workingPage){engineer=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){runCatching{workspaceStore.read().profile.engineer}.getOrDefault("")}}
+            CompactHatchHeader(p,engineer){save(p.copy(appearance=if((p.appearance==Appearance.DARK)||(p.appearance==Appearance.SYSTEM&&resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES))Appearance.LIGHT else Appearance.DARK))}
+        }
         Box(Modifier.weight(1f).fillMaxWidth()){
         key(page,workingPage,directory,p.completed,p.step){
         val pageScroll=rememberScrollState()
         Column(Modifier.fillMaxSize().verticalScroll(pageScroll).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max=760.dp).fillMaxWidth().padding(horizontal=16.dp).padding(top=12.dp,bottom=if(showFab)92.dp else 20.dp),
-            verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            verticalArrangement=Arrangement.spacedBy(8.dp)) {
             val kind=directory
             if(kind!=null) {
                 TextButton(enabled=!editingWorkspace,onClick={directory=null}) { Text(tr("رجوع","Back")) }
@@ -124,11 +129,9 @@ class MainActivity : ComponentActivity() {
                     1 -> { Heading(tr("اختر لغتك","Choose your language"))
                         Option("العربية",p.arabic){save(p.copy(arabic=true))}
                         Option("English",!p.arabic){save(p.copy(arabic=false))} }
-                    2 -> { Heading(tr("اختر المظهر","Choose appearance")); AppearanceOptions(p,save) }
+                    2 -> { ProfilePanel(workspaceStore,p.arabic,error,onSaved={save(p.advance())}) }
                     3 -> { Heading(tr("تفضيلات التخزين","Storage preferences")); Text(tr("إذا كنت تستخدم التطبيق على هاتف سابق، استعد بياناتك هنا قبل إضافة سجلات جديدة.","Moving from another phone? Restore your data here before adding new records.")); StorageOptions(p,save,::choose); RecoveryPanel(workspaceStore,p.arabic); BackupPanel(workspaceStore,p.arabic) }
-                    4 -> { Heading(tr("جهّز بيئة عملك","Set up your workspace"))
-                        Text(tr("يمكنك إعداد بياناتك الآن أو لاحقًا","Set up your data now or later"))
-                        CatalogLinks(p.arabic){directory=it} }
+                    4 -> { Heading(tr("ابقَ على اطلاع","Stay informed")); Text(tr("فعّل الإشعارات لتلقي التنبيهات المهمة. يمكنك تغيير اختيارك لاحقًا.","Enable notifications for important messages. Change your choice anytime.")); AppCoreNotificationSettings(p.arabic) }
                     5 -> { Heading(tr("أنت جاهز!","You're ready!")); Text(tr("ابدأ العمل الآن","Start using HatchTracker"))
                         OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                             Text(tr("اللغة","Language")+": "+if(p.arabic)"العربية" else "English")
@@ -138,7 +141,7 @@ class MainActivity : ComponentActivity() {
                         }}
                     }
                 }
-                if(p.step!=0)Button(onClick={save(p.advance())},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)) {
+                if(p.step!=0&&p.step!=2)Button(onClick={save(p.advance())},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)) {
                     Text(when(p.step){0->tr("ابدأ الآن","Get started");5->tr("الدخول إلى التطبيق","Open application");else->tr("التالي","Next")})
                 }
                 if(p.step>0) TextButton(onClick={save(p.copy(step=p.step-1))}){Text(tr("السابق","Previous"))}
@@ -146,7 +149,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 when(page) {
                     "settings" -> {
-                        HatchHeader(tr("الإعدادات","Settings"),tr("إدارة التطبيق وتفضيلاته","App preferences and management"))
+                        SectionTitle(tr("الإعدادات","Settings"))
                         SettingsGroup(tr("الحساب والهوية المهنية","Account & professional identity")){
                             SettingsRow(tr("الحساب وتسجيل الدخول","Account & sign-in"),R.drawable.ht_person){page="account"}
                             HatchDivider()
@@ -177,9 +180,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     "account" -> {
-                        PageHeading(tr("الحساب","Account"),tr("اختر طريقة الدخول إلى مساحة عملك","Choose how to access your workspace"))
+                        Heading(tr("حسابي","My account"))
                         AccountPanel(this@MainActivity,p.arabic,onContinue={page="settings"})
-                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                        TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }
                     "storage" -> {
                         PageHeading(tr("البيانات والتخزين","Data & storage"),tr("إدارة الملفات والنسخ والاستعادة","Manage files, backups and recovery"))
@@ -208,7 +211,7 @@ class MainActivity : ComponentActivity() {
                     }
                     "notifications" -> {
                         PageHeading(tr("الإشعارات","Notifications"),tr("تحكم في رسائل التطبيق","Manage app messages"))
-                        FormGroup(tr("إعدادات الإشعارات","Notification settings")){AppCoreNotificationSettings(p.arabic)}
+                        AppCoreNotificationSettings(p.arabic)
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     "profile" -> {

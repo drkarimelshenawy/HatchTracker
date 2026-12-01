@@ -164,9 +164,8 @@ class HatchMessagingService:FirebaseMessagingService(){
         Text(tr("إشعارات التطبيق","App notifications"),style=MaterialTheme.typography.titleMedium)
         if(!AppCoreInstallation.configured())Text(tr("خدمة الإشعارات غير متاحة حاليًا. يمكنك استخدام التطبيق بصورة طبيعية.","Notifications are currently unavailable. You can continue using the app."))
         else{
-            Text(tr("تسجيل الجهاز: ","Device registration: ")+when(registration){"accepted"->tr("تم","Accepted");else->tr("غير مؤكد","Unconfirmed")})
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                Text(tr("استقبال الإشعارات","Receive notifications"))
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                Text(tr("استقبال الإشعارات","Receive notifications"),Modifier.weight(1f))
                 Switch(checked=on,onCheckedChange={value->
                     if(value&&Build.VERSION.SDK_INT>=33&&ContextCompat.checkSelfPermission(c,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                     else{on=value;AppCoreInstallation.setConsent(c,value)}

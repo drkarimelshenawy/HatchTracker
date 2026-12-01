@@ -27,19 +27,17 @@ import kotlinx.coroutines.*
         }}catch(e:CancellationException){throw e}catch(e:Exception){status="error"}
         delay(2000)
     }}
-    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        SectionTitle(tr("حالة التخزين","Storage status"))
-        StorageLine("Excel",if(!excelDrive)tr("محلي","Local") else if(bound)tr("ملف مرتبط","Linked workbook") else tr("مطلوب الربط","Link required"),R.drawable.nav_records)
-        HatchDivider()
-        StorageLine(tr("المرفقات","Attachments"),if(mediaDrive)tr("مزود الملفات","Document provider") else tr("محلي","Local"),R.drawable.ht_attachment)
-        HatchDivider()
-        if(pending>0)Text(tr("مرفقات معلقة: ","Pending attachments: ")+pending,style=MaterialTheme.typography.bodySmall)
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            Icon(painterResource(R.drawable.ht_info),null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary)
-            Text(when(if(pending>0&&status!="running")"pending" else status){"provider"->tr("تحقق المزود؛ الرفع السحابي غير مؤكد","Provider verified; cloud upload unconfirmed");"pending"->tr("عمليات معلقة؛ البيانات المحلية محفوظة","Pending operations; local data retained");"running"->tr("جارٍ الحفظ","Saving");"local"->tr("تم تحديث النسخة المحلية","Local copy updated");"error"->tr("تعذر قراءة الحالة","Status unavailable");else->tr("لم يتم التحقق بعد","Not verified yet")},Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        Icon(painterResource(R.drawable.ht_storage),null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.primary)
+        Text(when{
+            status=="running"->tr("جارٍ الحفظ","Saving")
+            pending>0||status=="pending"->tr("محفوظ محليًا؛ توجد عمليات معلقة","Saved locally; pending tasks")
+            status=="provider"->tr("محفوظ في المجلد؛ الرفع السحابي غير مؤكد","Saved to folder; cloud upload unconfirmed")
+            status=="local"->tr("محفوظ محليًا","Saved locally")
+            else->tr("حالة الحفظ غير مؤكدة","Save status unconfirmed")
+        },Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
         if(status=="pending"||pending>0)TextButton(onClick={SyncWorker.enqueue(c)}){Text(tr("إعادة المحاولة","Retry"))}
-    }}
+    }
 }
 @Composable private fun StorageLine(label:String,value:String,icon:Int){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){

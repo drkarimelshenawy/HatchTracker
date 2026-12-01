@@ -74,7 +74,7 @@ import java.util.UUID
         capturePath=""
     }
     PageHeading(tr("مرفقات الهاتش","Hatch attachments")+" "+r.number,tr("الصور والملفات المرتبطة بالسجل","Images and documents linked to this record"))
-    Text(tr("الملفات تحفظ محليًا أولًا. حذف المرجع لا يحذف الملف الأصلي.","Files are staged locally first. Removing a reference does not delete the original file."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(tr("تُحفظ المرفقات تلقائيًا.","Attachments are saved automatically."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
     Button(enabled=!busy&&!running,onClick={picker.launch(arrayOf("image/*","application/pdf"))},modifier=Modifier.weight(1f),shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp)){Text(tr("صور أو PDF","Images or PDF"))}
     OutlinedButton(enabled=!busy&&!running,onClick={
@@ -84,7 +84,7 @@ import java.util.UUID
     }
     val tree=LocalStore(context).read().attachments.treeUri
     val rows=w.attachments.filter{it.recordId==r.id}
-    if(tree!=null)OutlinedButton(enabled=!busy&&!running&&rows.any{it.verifiedTree!=tree},onClick={
+    if(tree!=null&&rows.any{it.verifiedTree!=tree}&&SyncWorker.status(context)=="pending")OutlinedButton(enabled=!busy&&!running,onClick={
         running=true;status=""
         scope.launch{try{
             val synced=withContext(Dispatchers.IO){rows.map{
@@ -93,17 +93,17 @@ import java.util.UUID
             }}
             val byId=synced.associateBy{it.id}
             save(w.copy(attachments=w.attachments.map{byId[it.id]?:it}))
-            status=tr("تم التحقق من قراءة الملفات لدى المزود؛ الرفع السحابي غير مؤكد.","Provider readback verified; cloud upload not confirmed.")
+            status=tr("تم حفظ الملفات في المجلد. لم يتأكد اكتمال الرفع إلى Drive.","Saved to folder. Drive upload not confirmed.")
         }catch(e:Exception){error(e.localizedMessage?:"Sync pending")}finally{running=false}}
-    },modifier=Modifier.fillMaxWidth()){Text(tr("حفظ المرفقات لدى المزود / إعادة المحاولة","Save attachments to provider / retry"))}
+    },modifier=Modifier.fillMaxWidth()){Text(tr("إعادة المحاولة","Retry"))}
     SectionTitle(tr("المرفقات","Attachments")+" ("+rows.size+")")
     if(rows.isEmpty())FormGroup(tr("لا توجد مرفقات","No attachments")){Text(tr("اختر صورًا أو التقط صورة للبدء.","Select files or capture a photo to get started."),style=MaterialTheme.typography.bodySmall)}
     rows.forEach{a->Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){Column(Modifier.padding(12.dp)){
-        Text(a.name,style=MaterialTheme.typography.titleMedium)
+        Text(if(a.name.substringBeforeLast(".").matches(Regex("[0-9a-fA-F-]{36}"))) (if(a.mime=="application/pdf")tr("مستند","Document") else tr("صورة","Photo"))+" "+(rows.indexOf(a)+1) else a.name,style=MaterialTheme.typography.titleMedium,maxLines=2)
         if(a.notes.isNotBlank())Text(a.notes,style=MaterialTheme.typography.bodySmall)
         TextButton(enabled=!running,onClick={viewing=a}){Text(tr("معاينة المرفق","Preview attachment"))}
         TextButton(enabled=!busy&&!running,onClick={noting=a;note=a.notes}){Text(tr("ملاحظات المرفق","Attachment notes"))}
-        Text(if(tree!=null&&a.verifiedTree==tree)tr("تحقق المزود","Provider verified") else if(tree!=null)tr("محلي — معلق","Local — pending") else tr("محلي","Local"))
+        Text(if(tree!=null&&a.verifiedTree==tree)tr("محفوظ في المجلد","Saved to folder") else if(tree!=null)tr("محلي — معلق","Local — pending") else tr("محلي","Local"))
         Row{
             TextButton(enabled=!running,onClick={
                 running=true;scope.launch{try{
@@ -130,7 +130,7 @@ import java.util.UUID
     viewing?.let{a->if(a.mime=="application/pdf")PdfAttachmentPreview(a,ar,engine){viewing=null} else AttachmentPreview(a,ar,engine){viewing=null}}
     if(status.isNotEmpty())Text(status)
     if(running)LinearProgressIndicator(Modifier.fillMaxWidth())
-    TextButton(enabled=!busy&&!running,onClick=back){Text(tr("رجوع","Back"))}
+    Button(enabled=!busy&&!running,onClick=back,modifier=Modifier.fillMaxWidth()){Text(tr("تم","Done"))}
     remove?.let{a->AlertDialog(onDismissRequest={remove=null},title={Text(tr("إزالة مرجع المرفق؟","Remove attachment reference?"))},text={Text(a.name)},confirmButton={TextButton(onClick={save(w.copy(attachments=w.attachments.filterNot{it.id==a.id}));remove=null}){Text(tr("إزالة","Remove"))}},dismissButton={TextButton(onClick={remove=null}){Text(tr("إلغاء","Cancel"))}})}
 }
 

@@ -14,7 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@Composable fun ProfilePanel(store:WorkspaceStore,ar:Boolean,error:(String)->Unit){
+@Composable fun ProfilePanel(store:WorkspaceStore,ar:Boolean,error:(String)->Unit,onSaved:()->Unit={}){
     fun tr(a:String,b:String)=if(ar)a else b
     var original by remember{mutableStateOf<Workspace?>(null)}
     var draft by remember{mutableStateOf(ProfessionalProfile())}
@@ -30,7 +30,7 @@ import kotlinx.coroutines.withContext
     LaunchedEffect(store){try{val w=withContext(Dispatchers.IO){store.read()};original=w;val account=GoogleAccountSession.current(ctx);draft=if(account==null)w.profile else w.profile.copy(engineer=w.profile.engineer.ifBlank{account.name},email=w.profile.email.ifBlank{account.email})}catch(e:Exception){error(e.localizedMessage?:"Read failed")}}
     PageHeading(tr("الملف التعريفي المهني","Professional profile"),tr("هوية اختيارية لعرضها في التقارير","Optional identity for your reports"))
     if(original==null){Text(tr("لم يتم تحميل الملف","Profile not loaded"));return}
-    if(GoogleAccountSession.current(ctx)!=null)Text(tr("تم اقتراح البيانات الفارغة من حساب Google. راجع الاسم قبل الحفظ؛ لن تُستبدل بياناتك المحفوظة تلقائيًا.","Blank fields are suggested from Google. Review the name before saving; existing saved details are never replaced automatically."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    if(GoogleAccountSession.current(ctx)!=null)Text(tr("راجع بياناتك وعدّلها كما تريد.","Blank fields are suggested from Google. Review the name before saving; existing saved details are never replaced automatically."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     FormGroup(tr("البيانات المهنية","Professional details")){
     OutlinedTextField(draft.engineer,{draft=draft.copy(engineer=it);saved=false},label={Text(tr("اسم المهندس","Engineer name"))},prefix={Text(tr("م. ","Eng. "))},modifier=Modifier.fillMaxWidth())
     OutlinedTextField(draft.job,{draft=draft.copy(job=it);saved=false},label={Text(tr("المسمى الوظيفي","Job title"))},modifier=Modifier.fillMaxWidth())
@@ -51,7 +51,7 @@ import kotlinx.coroutines.withContext
     OutlinedButton(enabled=!saving,onClick={selecting="photo";picker.launch(arrayOf("image/*"))},modifier=Modifier.fillMaxWidth()){Text(tr("اختيار الصورة الشخصية","Choose profile photo"))}
     if(draft.profilePhoto.isNotBlank())TextButton(enabled=!saving,onClick={draft=draft.copy(profilePhoto="");saved=false}){Text(tr("إزالة الصورة","Remove photo"))}
     }
-    Button(enabled=!saving,onClick={val old=original!!;val updated=old.copy(profile=draft);saving=true;scope.launch{try{withContext(Dispatchers.IO){store.replace(old,updated)};original=updated;saved=true}catch(e:Exception){error(e.localizedMessage?:"Save failed")}finally{saving=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ","Save"))}
+    Button(enabled=!saving,onClick={val old=original!!;val updated=old.copy(profile=draft);saving=true;scope.launch{try{withContext(Dispatchers.IO){store.replace(old,updated)};original=updated;saved=true;onSaved()}catch(e:Exception){error(e.localizedMessage?:"Save failed")}finally{saving=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ","Save"))}
     if(saved)Text(tr("تم الحفظ محليًا","Saved locally"))
 }
 

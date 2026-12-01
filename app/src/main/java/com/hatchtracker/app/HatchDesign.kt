@@ -128,7 +128,7 @@ internal fun hatchTypography():Typography{
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical=4.dp)){
         if(maxWidth<280.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f){Column(verticalArrangement=Arrangement.spacedBy(3.dp)){Text(label,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(value,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Medium)}}else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
             Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Medium,textAlign=TextAlign.End)
+            Text(value,Modifier.weight(2f),style=MaterialTheme.typography.bodyMedium.copy(textDirection=androidx.compose.ui.text.style.TextDirection.Content),fontWeight=FontWeight.Medium,textAlign=TextAlign.End)
         }
     }
 }
@@ -137,4 +137,22 @@ internal fun hatchTypography():Typography{
         Text(title,style=MaterialTheme.typography.headlineMedium)
         Text(subtitle,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+@Composable internal fun CompactHatchHeader(p:Preferences,engineer:String,toggle:()->Unit){
+    val context=LocalContext.current
+    val dark=MaterialTheme.colorScheme.background.luminance()<0.25f
+    val asset=remember(dark){context.resources.getIdentifier("hatch_icon_"+if(dark)"dark" else "light","drawable",context.packageName)}
+    Surface(color=MaterialTheme.colorScheme.surface){
+        Row(Modifier.fillMaxWidth().heightIn(min=52.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+            if(asset!=0)Image(painterResource(asset),null,Modifier.size(30.dp))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr){
+                Row{Text("Hatch",fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleSmall);Text("Tracker",fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)}
+            }
+            Spacer(Modifier.weight(1f))
+            if(engineer.isNotBlank())Text((if(p.arabic)"م/ " else "Eng. ")+engineer,Modifier.weight(2f,fill=false),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
+            IconButton(onClick=toggle,modifier=Modifier.size(40.dp)){Text(if(dark)"☀" else "☾",fontSize=24.sp,modifier=Modifier)}
+        }
+    }
+    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
 }

@@ -41,6 +41,12 @@ import kotlinx.coroutines.withContext
         }
     }
     FormGroup(tr("ملف Excel الأساسي","Primary Excel workbook")){
+        OutlinedButton(enabled=!busy,onClick={busy=true;message="";scope.launch{try{
+            val f=withContext(Dispatchers.IO){ReportShare.stage(context,"HatchTracker.xlsx",engine.materialize(store.read()))}
+            val uri=androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".files",f)
+            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,MasterWorkbook.MIME).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        }catch(e:Exception){message=tr("تعذر عرض ملف Excel. تأكد من وجود تطبيق لعرضه.","Could not open Excel; install a compatible viewer.")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("عرض ملف Excel الأصلي","View primary Excel workbook"))}
+        Text(tr("تُفتح نسخة للعرض دون تعديل ملف العمل.","A separate viewing copy protects your work file."),style=MaterialTheme.typography.bodySmall)
             Text(if(binding==null)tr("لا يوجد ملف خارجي مرتبط","No external workbook linked") else tr("ملف مرتبط؛ الوصول يتحقق عند المزامنة","Workbook linked; access verified on sync"))
             if(pending)Text(tr("توجد كتابة معلقة محفوظة محليًا","A pending write is retained locally"))
             if(binding!=null&&!engine.matchesSelection(LocalStore(context).read().excel))Text(tr("تغيرت وجهة التخزين. الملف السابق محفوظ ولن يكتب التطبيق فوقه تلقائيًا.","Storage destination changed. The previous workbook is retained and will not be overwritten automatically."))
