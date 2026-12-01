@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
         }
         fun choose(kind:StorageKind) { pending=kind; picker.launch(null) }
         BackHandler(enabled = directory != null || page != "home" || (p.completed&&workingPage!="home") || (!p.completed && p.step>0)) {
-            if(directory!=null) directory=null else if(page!="home") page=if(page in listOf("profile","account","about","updates","storage","personalization","notifications"))"settings" else "home" else if(p.completed)workingPage="home" else save(p.copy(step=p.step-1))
+            if(directory!=null) directory=null else if(page!="home") page=if(page in listOf("profile","account","about","updates","storage","backup","personalization","notifications"))"settings" else "home" else if(p.completed)workingPage="home" else save(p.copy(step=p.step-1))
         }
         var editingWorkspace by remember { mutableStateOf(false) }
         var addRequested by rememberSaveable{mutableStateOf(false)}
@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
         Box(Modifier.weight(1f).fillMaxWidth()){
         key(page,workingPage,directory,p.completed,p.step){
         val pageScroll=rememberScrollState()
-        Column(Modifier.fillMaxSize().verticalScroll(pageScroll).padding(horizontal=16.dp).padding(top=12.dp,bottom=if(showFab)92.dp else 20.dp),
+        Column(Modifier.fillMaxSize().verticalScroll(pageScroll).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max=760.dp).fillMaxWidth().padding(horizontal=16.dp).padding(top=12.dp,bottom=if(showFab)92.dp else 20.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
             val kind=directory
             if(kind!=null) {
@@ -120,12 +120,12 @@ class MainActivity : ComponentActivity() {
                 }
                 LinearProgressIndicator(progress={ (p.step+1)/6f },modifier=Modifier.fillMaxWidth().height(5.dp))
                 when(p.step) {
-                    0 -> { BrandLogo(); PageHeading("HatchTracker",tr("إدارة التحصينات ومتابعة العمليات","Vaccination management & operations tracking")); AccountPanel(this@MainActivity,p.arabic,onContinue={save(p.advance())}); }
+                    0 -> { BrandLogo(); PageHeading("HatchTracker",tr("إدارة التحصينات ومتابعة العمليات","Vaccination management & operations tracking")); Text(tr("إدارة السجلات والتقارير في مساحة عمل واحدة.","Manage records and reports in one workspace."),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant); AccountPanel(this@MainActivity,p.arabic,onContinue={save(p.advance())}); }
                     1 -> { Heading(tr("اختر لغتك","Choose your language"))
                         Option("العربية",p.arabic){save(p.copy(arabic=true))}
                         Option("English",!p.arabic){save(p.copy(arabic=false))} }
                     2 -> { Heading(tr("اختر المظهر","Choose appearance")); AppearanceOptions(p,save) }
-                    3 -> { Heading(tr("تفضيلات التخزين","Storage preferences")); StorageOptions(p,save,::choose) }
+                    3 -> { Heading(tr("تفضيلات التخزين","Storage preferences")); Text(tr("إذا كنت تستخدم التطبيق على هاتف سابق، استعد بياناتك هنا قبل إضافة سجلات جديدة.","Moving from another phone? Restore your data here before adding new records.")); StorageOptions(p,save,::choose); RecoveryPanel(workspaceStore,p.arabic); BackupPanel(workspaceStore,p.arabic) }
                     4 -> { Heading(tr("جهّز بيئة عملك","Set up your workspace"))
                         Text(tr("يمكنك إعداد بياناتك الآن أو لاحقًا","Set up your data now or later"))
                         CatalogLinks(p.arabic){directory=it} }
@@ -162,6 +162,8 @@ class MainActivity : ComponentActivity() {
                         SettingsGroup(tr("التفضيلات","Preferences")){
                             SettingsRow(tr("البيانات والتخزين","Data & storage"),R.drawable.ht_storage){page="storage"}
                             HatchDivider()
+                            SettingsRow(tr("النسخ الاحتياطي والاستعادة","Backup & restore"),R.drawable.ht_refresh){page="backup"}
+                            HatchDivider()
                             SettingsRow(tr("اللغة والمظهر والتقارير","Language, appearance & reports"),R.drawable.nav_settings){page="personalization"}
                         }
                         SettingsGroup(tr("التطبيق","Application")){
@@ -184,9 +186,14 @@ class MainActivity : ComponentActivity() {
                         Text(tr("تُحفظ بيانات العمل محليًا دائمًا. اختر مجلداتك للمزامنة والاستعادة؛ تسجيل Google لا يربط الملفات تلقائيًا.","Your workspace is always saved locally. Choose folders for sync and recovery; Google sign-in does not automatically link files."),style=MaterialTheme.typography.bodySmall)
                         StorageOptions(p,save,::choose)
                         WorkbookSettings(workspaceStore,p.arabic)
-                        RecoveryPanel(workspaceStore,p.arabic)
+                        SettingsGroup(tr("استعادة البيانات","Recover data")){SettingsRow(tr("النسخ الاحتياطي والاستعادة","Backup & restore"),R.drawable.ht_refresh){page="backup"}}
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    "backup" -> {
+                        PageHeading(tr("النسخ الاحتياطي والاستعادة","Backup & restore"),tr("انقل بياناتك أو احتفظ بنسخة كاملة","Move your data or keep a complete copy"))
                         BackupPanel(workspaceStore,p.arabic)
                         ScheduledBackupPanel(p.arabic)
+                        RecoveryPanel(workspaceStore,p.arabic)
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     "personalization" -> {
@@ -211,11 +218,14 @@ class MainActivity : ComponentActivity() {
                     "about" -> {
                         BrandLogo()
                         Heading("HatchTracker")
-                        Text(tr("الإصدار","Version")+" "+BuildConfig.VERSION_NAME)
-                        Text(tr("إدارة التحصينات ومتابعة العمليات والسجلات والتقارير.","Vaccination management, operations tracking, records and reports."))
-                        HorizontalDivider()
-                        Text("Developed by K.A")
-                        BrandLogo(developer=true)
+                        FormGroup(tr("معلومات التطبيق","Application information")){
+                            DetailLine(tr("الإصدار","Version"),BuildConfig.VERSION_NAME)
+                            Text(tr("إدارة التحصينات ومتابعة العمليات والسجلات والتقارير.","Vaccination management, operations tracking, records and reports."))
+                        }
+                        FormGroup(tr("الخصوصية والدعم","Privacy & support")){
+                            listOf(tr("الموقع الرسمي","Official website") to "https://hatchtracker.pages.dev/",tr("سياسة الخصوصية","Privacy policy") to "https://hatchtracker.pages.dev/privacy",tr("شروط الاستخدام","Terms of service") to "https://hatchtracker.pages.dev/terms").forEach{(label,url)->TextButton(onClick={try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){error(tr("تعذر فتح الرابط","Could not open link"))}}){Text(label)}}
+                        }
+                        FormGroup(tr("التطوير","Development")){Text("Developed by K.A");BrandLogo(developer=true)}
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     "updates" -> {

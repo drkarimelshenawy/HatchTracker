@@ -35,6 +35,10 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 ACTUAL="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$WORK/signer.txt" | head -1)"
 EXPECTED="$(tr -d '\r\n' < "$CERT")"
 test -n "$ACTUAL" && test "$ACTUAL" = "$EXPECTED"
+# Pin both approved fingerprints; a replacement key with a modified local receipt must fail.
+test "$ACTUAL" = "cb4fb170917ad565b33be0ebda9f7f97e2c21e59745739eba86253f6eff91c84"
+SHA1="$(sed -n 's/^Signer #1 certificate SHA-1 digest: //p' "$WORK/signer.txt" | head -1)"
+test "$SHA1" = "ad11b9fc631a81cf95695aa8e6453876c7132060"
 "$TOOLS/aapt" dump badging "$WORK/signed.apk" | grep "^package: name='com.hatchtracker.app'"
 cp "$WORK/signed.apk" "$OUT/HatchTracker-1.0.0-signed.apk"
 cp "$WORK/signer.txt" "$OUT/HatchTracker-1.0.0-signer.txt"

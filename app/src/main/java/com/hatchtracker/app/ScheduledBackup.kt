@@ -28,7 +28,7 @@ internal object ScheduledBackup {
     fun last(c:Context)=prefs(c).getString("lastDate","").orEmpty()
     fun select(c:Context,uri:Uri){
         check(c.contentResolver.persistedUriPermissions.any{it.uri==uri&&it.isReadPermission&&it.isWritePermission}){"Persistent read/write access required"}
-        check(prefs(c).edit().putString("tree",uri.toString()).remove("lastDate").remove("lastHash").putString("status","pending").commit())
+        if(tree(c)!=uri.toString())check(prefs(c).edit().putString("tree",uri.toString()).remove("lastDate").remove("lastHash").putString("status","pending").commit())
         install(c);enqueue(c)
     }
     fun disable(c:Context){
@@ -55,8 +55,8 @@ internal object ScheduledBackup {
         val portable=WorkspaceCodec.validate(w)
         val hash=SafJournal.sha(WorkspaceCodec.encode(portable,true))
         val day=LocalDate.now().toString()
-        if(p.getString("lastHash",null)==hash)return@synchronized true
-        if(last(c)==day)return@synchronized true
+        if(p.getString("lastHash",null)==hash){check(p.edit().putString("status","verified").commit());return@synchronized true}
+        if(last(c)==day){check(p.edit().putString("status","next-day").commit());return@synchronized true}
         val engine=BackupArchive(c)
         val journal=SafJournal(c,uri)
         fun checkSelection(){check(tree(c)==selected){"Backup destination changed"}}
@@ -104,7 +104,7 @@ class FullBackupWorker(context:Context,params:WorkerParameters):Worker(context,p
     LaunchedEffect(Unit){while(true){folder=ScheduledBackup.tree(c);status=ScheduledBackup.status(c);last=ScheduledBackup.last(c);kotlinx.coroutines.delay(2000)}}
     FormGroup(tr("نسخ احتياطي تلقائي","Automatic backup")){
         Text(tr("نسخة ZIP عند تغير البيانات، بحد أقصى مرة يوميًا. اختر مجلدًا خاصًا على الجهاز أو Google Drive. لا تُحذف النسخ القديمة تلقائيًا، والتنفيذ في الخلفية قد يتأخر.","A ZIP when data changes, at most once daily. Select a private local or Google Drive folder. Old backups are not deleted automatically; Android may defer background work."),style=MaterialTheme.typography.bodySmall)
-        DetailLine(tr("الحالة","Status"),when{folder==null->tr("متوقف","Off");status=="verified"->tr("تم التحقق لدى المزود","Provider verified");else->tr("في الانتظار","Pending")})
+        DetailLine(tr("الحالة","Status"),when{folder==null->tr("متوقف","Off");status=="verified"->tr("تم التحقق لدى المزود","Provider verified");status=="next-day"->tr("النسخة التالية غدًا","Next backup tomorrow");else->tr("في الانتظار","Pending")})
         if(last.isNotBlank())DetailLine(tr("آخر نسخة","Last backup"),last)
         if(folder!=null)Text(tr("الرفع السحابي غير مؤكد. النسخة غير مشفرة.","Cloud upload unconfirmed. Backup is not encrypted."),style=MaterialTheme.typography.bodySmall)
         Button(onClick={confirm=true},modifier=Modifier.fillMaxWidth()){Text(if(folder==null)tr("اختيار مجلد وتفعيل النسخ","Choose folder & enable") else tr("تغيير مجلد النسخ","Change backup folder"))}

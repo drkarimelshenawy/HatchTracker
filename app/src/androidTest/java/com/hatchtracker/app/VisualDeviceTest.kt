@@ -70,6 +70,8 @@ class VisualDeviceTest{
                 tap(tr("التقارير","Reports"));find(tr("تخصيص التقرير","Report options"));shot(prefix+"-reports")
                 tap(tr("الإعدادات","Settings"));find(tr("الهوية المهنية","Professional identity"));shot(prefix+"-settings")
                 val sections=listOf(
+                    Triple(tr("الحساب وتسجيل الدخول","Account & sign-in"),tr("طريقة الدخول","Sign-in method"),"account"),
+                    Triple(tr("النسخ الاحتياطي والاستعادة","Backup & restore"),tr("النسخ الاحتياطي الكامل","Full backup"),"backup"),
                     Triple(tr("الملف التعريفي المهني","Professional profile"),tr("اسم المهندس","Engineer name"),"profile"),
                     Triple(tr("العملاء","Customers"),tr("الاسم","Name"),"customers"),
                     Triple(tr("الأصناف والتحصينات","Products"),tr("الوحدة","Unit"),"products"),

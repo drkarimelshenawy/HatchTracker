@@ -13,6 +13,14 @@ import kotlinx.coroutines.*
 
 internal data class MaintenancePolicy(val revision:Long,val expiresAt:Long,val maintenance:Boolean)
 internal object MaintenanceContract{
+    fun decodeFirestore(raw:String):String{
+        val f=JSONObject(raw).getJSONObject("fields")
+        require(f.keys().asSequence().toSet()==setOf("schemaVersion","projectId","platform","revision","expiresAt","maintenance","flags"))
+        fun n(k:String)=f.getJSONObject(k).getString("integerValue").toLong()
+        fun s(k:String)=f.getJSONObject(k).getString("stringValue")
+        val flags=f.getJSONObject("flags").getJSONObject("mapValue").optJSONObject("fields")?:JSONObject()
+        return JSONObject().put("schemaVersion",n("schemaVersion")).put("projectId",s("projectId")).put("platform",s("platform")).put("revision",n("revision")).put("expiresAt",n("expiresAt")).put("maintenance",f.getJSONObject("maintenance").getBoolean("booleanValue")).put("flags",flags).toString()
+    }
     fun parse(raw:String,now:Long):MaintenancePolicy{
         val j=JSONObject(raw)
         require(j.keys().asSequence().toSet()==setOf("schemaVersion","projectId","platform","revision","expiresAt","maintenance","flags"))
@@ -30,11 +38,13 @@ class MaintenanceClient(context:Context){
         val now=System.currentTimeMillis()
         val cached=runCatching{MaintenanceContract.parse(prefs.getString("payload","").orEmpty(),now)}.getOrNull()
         return try{
-            val c=URL("https://appcore-poc.dr-karimelshenawy.workers.dev/api/v1/"+(if(BuildConfig.APPCORE_PILOT)"pilot/" else "")+"apps/hatchtracker/android/config").openConnection() as HttpURLConnection
+            val collection=if(BuildConfig.APPCORE_PILOT)"pilotConfigs" else "publicConfigs"
+            val c=URL("https://firestore.googleapis.com/v1/projects/appcore-2026/databases/(default)/documents/"+collection+"/hatchtracker_android").openConnection() as HttpURLConnection
             try{
                 c.instanceFollowRedirects=false;c.connectTimeout=5000;c.readTimeout=5000;c.useCaches=false
                 if(c.responseCode!=200)throw java.io.IOException("Config unavailable")
-                val raw=c.inputStream.use{i->val out=java.io.ByteArrayOutputStream();val b=ByteArray(4096);while(true){val n=i.read(b);if(n<0)break;require(out.size()+n<=32768);out.write(b,0,n)};out.toString("UTF-8")}
+                val document=c.inputStream.use{i->val out=java.io.ByteArrayOutputStream();val b=ByteArray(4096);while(true){val n=i.read(b);if(n<0)break;require(out.size()+n<=32768);out.write(b,0,n)};out.toString("UTF-8")}
+                val raw=MaintenanceContract.decodeFirestore(document)
                 val value=MaintenanceContract.parse(raw,now)
                 val previous=prefs.getLong("revision",0)
                 require(value.revision>=previous)

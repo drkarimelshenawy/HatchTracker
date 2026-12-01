@@ -145,6 +145,41 @@ class MasterWorkbook(private val context:Context) {
         requireSelection(selection)
         store.restoreEmpty(reviewed)
     }
+    data class RemotePreview(val before:Workspace,val incoming:Workspace,val sha256:String)
+    /** Read-only review for sequential device handoff. No automatic merge or provider write. */
+    fun previewRemote(selection:StorageChoice):RemotePreview=synchronized(lock){
+        check(matchesSelection(selection)&&selection.target==StorageTarget.DRIVE){"Select the linked workbook folder"}
+        check(!hasPending()){"Pending write must be resolved first"}
+        requireSelection(selection)
+        val uri=Uri.parse(bound()?:throw IOException("No linked workbook"))
+        val baseline=WorkbookRecovery.restore(get(expected)?:throw IOException("Missing last verified workbook"))
+        val current=WorkspaceStore(context).read()
+        val raw=provider(uri)
+        val incoming=WorkbookRecovery.restore(raw)
+        RemoteHandoff.requireClean(baseline,current,incoming)
+        RemotePreview(WorkspaceCodec.validate(current),WorkspaceCodec.validate(incoming),digest(raw))
+    }
+    /** Commit local data only after reviewing exact remote bytes and rechecking local edits.
+     * Retain the old local workbook and snapshot, and never write the remote document here. */
+    fun acceptRemote(selection:StorageChoice,reviewed:RemotePreview,store:WorkspaceStore)=synchronized(lock){
+        check(previewRemote(selection)==reviewed){"Local or remote data changed; reopen the preview"}
+        val uri=Uri.parse(bound()?:throw IOException("No linked workbook"))
+        val raw=provider(uri)
+        check(digest(raw)==reviewed.sha256){"Remote file changed; reopen the preview"}
+        requireSelection(selection)
+        val old=store.read()
+        check(WorkspaceCodec.validate(old)==reviewed.before){"Local data changed"}
+        val archive=File(directory,"handoff-"+java.util.UUID.randomUUID())
+        check(archive.mkdir()){"Cannot prepare recovery archive"}
+        atomic(AtomicFile(File(archive,"previous.json")),WorkspaceCodec.encode(old,true))
+        atomic(AtomicFile(File(archive,"previous.xlsx")),get(expected)?:throw IOException("Missing verified workbook"))
+        val next=RemoteHandoff.withLocalReceipts(old,reviewed.incoming)
+        store.replace(old,next,false)
+        // If interrupted after local commit, the previous local snapshot remains archived;
+        // future provider writes still refuse mismatched expected bytes.
+        atomic(expected,raw)
+        SyncWorker.enqueue(context)
+    }
     fun exportLocal(workspace:Workspace,uri:Uri)=synchronized(lock){
         val bytes=materialize(workspace)
         check(provider(uri).isEmpty()){"Destination is not empty; no overwrite"}
