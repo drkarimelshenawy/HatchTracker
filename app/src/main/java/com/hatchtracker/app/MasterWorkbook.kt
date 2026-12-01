@@ -43,6 +43,9 @@ class MasterWorkbook(private val context:Context) {
     }
     private fun digest(bytes:ByteArray)=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it.toInt() and 255)}
     fun bound():String?=prefs.getString("uri",null)
+    private fun selectionToken(choice:StorageChoice)=choice.target.name+"|"+choice.treeUri.orEmpty()
+    fun matchesSelection(choice:StorageChoice)=prefs.getString("selection",null)==selectionToken(choice)
+    fun forgetBinding(){synchronized(lock){check(!hasPending()){"Resolve or preserve pending write before changing binding"};check(prefs.edit().remove("uri").remove("selection").commit()){"Cannot clear binding"}}}
     fun materialize(workspace:Workspace):ByteArray=synchronized(lock){
         val bytes=Workbook.make(workspace)
         if(bytes.size>LIMIT)throw IOException("Workbook size limit")
@@ -51,7 +54,7 @@ class MasterWorkbook(private val context:Context) {
         bytes
     }
     /** Only called after explicit CreateDocument user action. Existing nonempty documents are never adopted. */
-    fun bindNew(uri:Uri,workspace:Workspace)=synchronized(lock){
+    fun bindNew(uri:Uri,workspace:Workspace,selection:StorageChoice)=synchronized(lock){
         check(bound()==null){"Existing binding retained"}
         val access=resolver.persistedUriPermissions.any{it.uri==uri&&it.isReadPermission&&it.isWritePermission}
         check(access){"Persistent read/write access required"}
@@ -60,7 +63,7 @@ class MasterWorkbook(private val context:Context) {
         val target=materialize(workspace)
         // Persist expected empty state and exact pending target before binding/first write.
         atomic(expected,before);atomic(pending,target)
-        check(prefs.edit().putString("uri",uri.toString()).putString("pendingHash",digest(target)).commit()){"Binding journal failed"}
+        check(prefs.edit().putString("uri",uri.toString()).putString("selection",selectionToken(selection)).putString("pendingHash",digest(target)).commit()){"Binding journal failed"}
         finishPending(uri)
     }
     private fun finishPending(uri:Uri){
@@ -79,7 +82,8 @@ class MasterWorkbook(private val context:Context) {
         state("pendingHash",null)
     }
     /** Manual retry/reconcile in this phase. An unresolved previous write is reconciled first. */
-    fun sync(workspace:Workspace)=synchronized(lock){
+    fun sync(workspace:Workspace,selection:StorageChoice)=synchronized(lock){
+        check(matchesSelection(selection)){"Selected destination changed; old workbook retained"}
         val target=materialize(workspace)
         val uri=Uri.parse(bound()?:throw IOException("No linked workbook"))
         finishPending(uri)

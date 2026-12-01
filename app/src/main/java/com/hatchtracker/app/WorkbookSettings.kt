@@ -21,19 +21,22 @@ import kotlinx.coroutines.withContext
     var binding by remember{mutableStateOf(engine.bound())}
     var pending by remember{mutableStateOf(engine.hasPending())}
     var message by remember{mutableStateOf("")}
+    var status by remember{mutableStateOf(SyncWorker.status(context))}
+    LaunchedEffect(Unit){while(true){status=SyncWorker.status(context);binding=engine.bound();pending=engine.hasPending();kotlinx.coroutines.delay(1500)}}
     fun tr(a:String,b:String)=if(ar)a else b
     fun run(work:suspend ()->Unit){
         if(busy)return
         busy=true;message=""
         scope.launch{try{withContext(Dispatchers.IO){work()}
-            message=tr("اكتملت الكتابة والتحقق من القراءة. رفع Drive غير مؤكد.","Write/readback completed. Drive upload is not confirmed.")
+            message=tr("اكتملت العملية. راجع حالة التخزين؛ الرفع السحابي غير مؤكد.","Operation completed. See storage status; cloud upload not confirmed.")
         }catch(e:Exception){message=e.localizedMessage?:tr("تعذرت العملية","Operation failed")}
         finally{binding=engine.bound();pending=engine.hasPending();busy=false}}
     }
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(MasterWorkbook.MIME)){uri->
         if(uri!=null)run{
             context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            engine.bindNew(uri,store.read())
+            engine.bindNew(uri,store.read(),LocalStore(context).read().excel)
+            SyncWorker.enqueue(context)
         }
     }
     OutlinedCard(Modifier.fillMaxWidth()){
@@ -41,10 +44,14 @@ import kotlinx.coroutines.withContext
             Text(tr("ملف Excel الأساسي","Primary Excel workbook"),style=MaterialTheme.typography.titleMedium)
             Text(if(binding==null)tr("لا يوجد ملف خارجي مرتبط","No external workbook linked") else tr("ملف مرتبط؛ الوصول يتحقق عند المزامنة","Workbook linked; access verified on sync"))
             if(pending)Text(tr("توجد كتابة معلقة محفوظة محليًا","A pending write is retained locally"))
+            if(binding!=null&&!engine.matchesSelection(LocalStore(context).read().excel))Text(tr("تغيرت وجهة التخزين. الملف السابق محفوظ ولن يكتب التطبيق فوقه تلقائيًا.","Storage destination changed. The previous workbook is retained and will not be overwritten automatically."))
+            Text(when(status){"local"->tr("تم تحديث النسخة المحلية","Local workbook updated");"provider"->tr("تم التحقق لدى المزود؛ الرفع السحابي غير مؤكد","Provider readback verified; cloud upload not confirmed");"pending"->tr("توجد عمليات معلقة أو ملف غير مرتبط","Pending work or workbook not linked");"running"->tr("جارٍ الحفظ","Saving");else->tr("لم يتم التحقق بعد","Not verified yet")})
             Button(enabled=!busy,onClick={run{engine.materialize(store.read())}},modifier=Modifier.fillMaxWidth()){Text(tr("إنشاء / تحديث النسخة المحلية","Create / refresh local workbook"))}
             if(binding==null)OutlinedButton(enabled=!busy,onClick={picker.launch("HatchTracker.xlsx")},modifier=Modifier.fillMaxWidth()){Text(tr("إنشاء ملف جديد واختيار مكانه","Create and link a new workbook"))}
-            else OutlinedButton(enabled=!busy,onClick={run{engine.sync(store.read())}},modifier=Modifier.fillMaxWidth()){Text(tr("مزامنة / إعادة المحاولة","Sync / retry"))}
-            Text(tr("الربط بملف موجود والاستعادة التلقائية ما زالا قيد التطوير. لا تستبدل ملفًا مستخدمًا.","Existing workbook import and automatic recovery are not yet enabled. Do not replace a used workbook."),style=MaterialTheme.typography.bodySmall)
+            else OutlinedButton(enabled=!busy&&engine.matchesSelection(LocalStore(context).read().excel),onClick={run{engine.sync(store.read(),LocalStore(context).read().excel)
+                SyncWorker.enqueue(context)}},modifier=Modifier.fillMaxWidth()){Text(tr("مزامنة / إعادة المحاولة","Sync / retry"))}
+            if(binding!=null&&!pending&&!engine.matchesSelection(LocalStore(context).read().excel))OutlinedButton(enabled=!busy,onClick={run{engine.forgetBinding()}},modifier=Modifier.fillMaxWidth()){Text(tr("فصل المرجع القديم (دون حذف الملف)","Detach old reference (keep file)"))}
+            Text(tr("يمكن استعادة بيانات ملف متوافق من خيار الاستعادة. لا تستبدل ملفًا مستخدمًا.","Restore a compatible workbook using the recovery option. Do not replace a used workbook."),style=MaterialTheme.typography.bodySmall)
             if(message.isNotEmpty())Text(message)
         }
     }

@@ -11,7 +11,7 @@ object Workbook {
     private const val NS="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     private const val R="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     private const val PKG="http://schemas.openxmlformats.org/package/2006/relationships"
-    private data class Sheet(val name:String,val rows:List<List<Any?>>,val totalColumns:Set<Int> = emptySet())
+    private data class Sheet(val name:String,val rows:List<List<Any?>>,val totalColumns:Set<Int> = emptySet(),val hidden:Boolean=false)
     private fun esc(s:String)=buildString{
         s.codePoints().forEach{c->if(c==9||c==10||c==13||c in 32..55295||c in 57344..65533||c in 65536..1114111){
             when(c){38->append("&amp;");60->append("&lt;");62->append("&gt;");34->append("&quot;");else->appendCodePoint(c)}
@@ -46,14 +46,14 @@ object Workbook {
         val summary=listOf(listOf("Metric","Value","Unit"),listOf("Birds",totals.birds,"birds"),listOf("Hatches",totals.hatches,""),listOf("Customers",totals.customers,""),listOf("Work days",totals.days,""))+
             ordered.map{listOf(it.name,totals.consumption[it.id]?:BigDecimal.ZERO,it.unit)}
         val sheets=if(report)listOf(Sheet("Records",records,(listOf(3)+(5 until 5+ordered.size)).toSet()),Sheet("Summary",summary))
-        else listOf(Sheet("Records",records),Sheet("Customers",catalogue(CatalogKind.CUSTOMER)),Sheet("Products",catalogue(CatalogKind.PRODUCT)),Sheet("Methods",catalogue(CatalogKind.METHOD)),Sheet("Profile",listOf(listOf("Key","Value"),listOf("Engineer",w.profile.engineer),listOf("Job",w.profile.job),listOf("Company",w.profile.company),listOf("Phone",w.profile.phone),listOf("Email",w.profile.email),listOf("Address",w.profile.address))),Sheet("Settings",listOf(listOf("Key","Value"),listOf("Schema",1))),Sheet("Attachments",listOf(listOf("Attachment ID","Record ID","Relative Path","MIME","SHA256","Size","Name"))+w.attachments.filter{a->w.records.any{it.id==a.recordId}}.map{a->listOf(a.id,a.recordId,a.relativePath,a.mime,a.sha256,a.size,a.name)}),Sheet("Summary",summary))
+        else listOf(Sheet("Records",records),Sheet("Customers",catalogue(CatalogKind.CUSTOMER)),Sheet("Products",catalogue(CatalogKind.PRODUCT)),Sheet("Methods",catalogue(CatalogKind.METHOD)),Sheet("Profile",listOf(listOf("Key","Value"),listOf("Engineer",w.profile.engineer),listOf("Job",w.profile.job),listOf("Company",w.profile.company),listOf("Phone",w.profile.phone),listOf("Email",w.profile.email),listOf("Address",w.profile.address))),Sheet("Settings",listOf(listOf("Key","Value"),listOf("Schema",1))),Sheet("Attachments",listOf(listOf("Attachment ID","Record ID","Relative Path","MIME","SHA256","Size","Name"))+w.attachments.filter{a->w.records.any{it.id==a.recordId}}.map{a->listOf(a.id,a.recordId,a.relativePath,a.mime,a.sha256,a.size,a.name)}),Sheet("Summary",summary),Sheet("_Recovery",listOf(listOf("HatchTracker portable recovery v1"))+java.util.Base64.getEncoder().encodeToString(WorkspaceCodec.encode(w,true)).chunked(24000).map{listOf(it)},hidden=true))
         val out=ByteArrayOutputStream()
         ZipOutputStream(out).use{z->
             fun add(path:String,xml:String){val e=ZipEntry(path);e.time=946684800000L;z.putNextEntry(e);z.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"+xml).toByteArray(Charsets.UTF_8));z.closeEntry()}
             val parts=sheets.indices.joinToString(""){i->"<Override PartName=\"/xl/worksheets/sheet${i+1}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"}
             add("[Content_Types].xml","<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>$parts</Types>")
             add("_rels/.rels","<Relationships xmlns=\"$PKG\"><Relationship Id=\"rId1\" Type=\"$R/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")
-            val namesXml=sheets.mapIndexed{i,s->"<sheet name=\"${s.name}\" sheetId=\"${i+1}\" r:id=\"rId${i+1}\"/>"}.joinToString("")
+            val namesXml=sheets.mapIndexed{i,s->"<sheet name=\"${s.name}\" sheetId=\"${i+1}\" r:id=\"rId${i+1}\"${if(s.hidden) " state=\"hidden\"" else ""}/>"}.joinToString("")
             add("xl/workbook.xml","<workbook xmlns=\"$NS\" xmlns:r=\"$R\"><sheets>$namesXml</sheets><calcPr fullCalcOnLoad=\"1\"/></workbook>")
             val rels=sheets.indices.joinToString(""){i->"<Relationship Id=\"rId${i+1}\" Type=\"$R/worksheet\" Target=\"worksheets/sheet${i+1}.xml\"/>"}
             add("xl/_rels/workbook.xml.rels","<Relationships xmlns=\"$PKG\">$rels<Relationship Id=\"rId${sheets.size+1}\" Type=\"$R/styles\" Target=\"styles.xml\"/></Relationships>")

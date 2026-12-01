@@ -12,6 +12,6 @@ class WorkbookTest {
         assertTrue(entries["xl/worksheets/sheet1.xml"]!!.contains("Innovax ND-IBD 2000 D"))
         assertTrue(entries["xl/worksheets/sheet2.xml"]!!.contains("=A&amp;B &lt;X&gt;"))
         assertFalse(entries["xl/worksheets/sheet2.xml"]!!.contains("<f>"))
-        assertEquals(8,entries.keys.count{it.startsWith("xl/worksheets/")})
+        assertEquals(9,entries.keys.count{it.startsWith("xl/worksheets/")})
     }
 }

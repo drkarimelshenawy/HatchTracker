@@ -40,6 +40,23 @@ class AttachmentStore(private val context:Context) {
         }catch(e:Exception){f.delete();throw e}
     }
     fun verified(a:Attachment):File=file(a).also{check(it.isFile&&it.length()==a.size&&hash(it)==a.sha256){"Local attachment integrity failed"}}
+    fun recover(a:Attachment,tree:Uri):Attachment=synchronized(lock){
+        val target=file(a)
+        if(target.exists()){verified(a);return@synchronized a}
+        val j=SafJournal(context,tree)
+        val parts=a.relativePath.split("/")
+        require(parts.size==6&&parts.first()=="Attachments"&&parts.last().startsWith(a.id+"."))
+        var parent=j.root()
+        parts.dropLast(1).forEach{n->parent=j.child(parent,n,Document.MIME_TYPE_DIR,false)?:throw IOException("Recovery folder unavailable")}
+        val uri=j.child(parent,parts.last(),a.mime,false)?:throw IOException("Recovery attachment unavailable")
+        val bytes=j.read(uri)
+        require(bytes.size.toLong()==a.size&&SafJournal.sha(bytes)==a.sha256){"Recovery hash mismatch"}
+        val atomic=android.util.AtomicFile(target)
+        val output=atomic.startWrite()
+        try{output.write(bytes);atomic.finishWrite(output)}catch(e:Exception){atomic.failWrite(output);throw e}
+        verified(a)
+        a.copy(verifiedTree=tree.toString())
+    }
     fun sync(a:Attachment,tree:Uri):Attachment=synchronized(lock){
         val bytes=verified(a).readBytes()
         val journal=SafJournal(context,tree)

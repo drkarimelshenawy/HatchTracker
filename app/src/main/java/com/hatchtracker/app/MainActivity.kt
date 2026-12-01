@@ -29,11 +29,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val store = LocalStore(this)
+        SyncWorker.install(this)
         setContent {
             var p by remember { mutableStateOf(store.read()) }
             var error by remember { mutableStateOf<String?>(null) }
             fun save(value: Preferences) {
-                try { store.save(value); p = value }
+                try { store.save(value); p = value; SyncWorker.enqueue(this) }
                 catch (e: Exception) { error = e.localizedMessage ?: "Storage error" }
             }
             val dark = when(p.appearance) {
@@ -132,6 +133,7 @@ class MainActivity : ComponentActivity() {
                         CatalogLinks(p.arabic){directory=it}
                         StorageOptions(p,save,::choose)
                         WorkbookSettings(workspaceStore,p.arabic)
+                        RecoveryPanel(workspaceStore,p.arabic)
                         LinkRow(tr("الملف التعريفي المهني","Professional profile")){page="profile"}
                         LinkRow(tr("التحقق من التحديثات","Check for updates")){page="updates"}
                         LinkRow(tr("عن التطبيق","About")){page="about"}
