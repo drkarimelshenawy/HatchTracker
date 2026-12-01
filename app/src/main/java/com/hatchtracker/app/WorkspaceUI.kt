@@ -44,7 +44,9 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var deleting by remember{mutableStateOf<Hatch?>(null)}
     var attaching by remember{mutableStateOf<Hatch?>(null)}
     var search by remember(page){mutableStateOf("")}
-    val isEditing=busy||attaching!=null||activeCatalog!=null||newRecord||edit!=null
+    var customerHistory by remember{mutableStateOf<CatalogItem?>(null)}
+    var detail by remember{mutableStateOf<Hatch?>(null)}
+    val isEditing=busy||attaching!=null||activeCatalog!=null||newRecord||edit!=null||customerHistory!=null||detail!=null
     SideEffect{editingChanged(isEditing)}
     DisposableEffect(Unit){onDispose{editingChanged(false)}}
     val scope=rememberCoroutineScope()
@@ -81,16 +83,48 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             exportMessage=tr("تم حفظ التقرير لدى مزود الملفات والتحقق من القراءة؛ الرفع السحابي غير مؤكد.","Report saved and read back; cloud upload not confirmed.")
         }catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}}
     }
-    BackHandler(enabled=attaching!=null||activeCatalog!=null||newRecord||edit!=null){
-        if(!busy){if(attaching!=null)attaching=null else if(activeCatalog!=null)activeCatalog=null else {edit=null;newRecord=false}}
+    BackHandler(enabled=busy||attaching!=null||activeCatalog!=null||newRecord||edit!=null||customerHistory!=null||detail!=null){
+        if(!busy){if(attaching!=null)attaching=null else if(detail!=null)detail=null else if(edit!=null||newRecord){edit=null;newRecord=false} else if(customerHistory!=null)customerHistory=null else activeCatalog=null}
+    
     }
     if(attaching!=null){
         AttachmentPanel(value,attaching!!,ar,busy,{updated->persist(updated)},{attaching=null},error)
         return
     }
-    if(kind!=null||activeCatalog!=null){
+    if(!newRecord&&edit==null){
+    detail?.let{r->
+        val names=value.items.associateBy{it.id}
+        Text("Hatch "+r.number,style=MaterialTheme.typography.headlineSmall)
+        Text(r.day.toString())
+        Text(names[r.customerId]?.name.orEmpty())
+        Text(tr("عدد الطيور","Birds")+": "+r.birds)
+        Text(names[r.methodId]?.name.orEmpty())
+        r.consumption.forEach{(id,n)->Text((names[id]?.name?:id)+": "+n.toPlainString()+" "+names[id]?.unit.orEmpty())}
+        if(r.notes.isNotBlank())Text(r.notes)
+        Button(onClick={attaching=r},modifier=Modifier.fillMaxWidth()){Text(tr("المرفقات","Attachments"))}
+        OutlinedButton(onClick={detail=null;edit=r},modifier=Modifier.fillMaxWidth()){Text(tr("تعديل","Edit"))}
+        TextButton(onClick={detail=null}){Text(tr("رجوع","Back"))}
+        return
+    }
+    customerHistory?.let{customer->
+        Text(customer.name,style=MaterialTheme.typography.headlineSmall)
+        val records=value.records.filter{it.customerId==customer.id}.sortedWith(compareByDescending<Hatch>{it.day}.thenByDescending{it.number})
+        val t=value.summarize(records)
+        Text(tr("إجمالي الطيور","Total birds")+": "+t.birds)
+        Text(tr("الهاتشات","Hatches")+": "+t.hatches)
+        value.items.filter{it.kind==CatalogKind.PRODUCT&&t.consumption.containsKey(it.id)}.forEach{Text(it.name+": "+t.consumption[it.id]?.toPlainString()+" "+it.unit)}
+        records.forEach{r->OutlinedButton(onClick={detail=r},modifier=Modifier.fillMaxWidth()){Text(r.day.toString()+" · Hatch "+r.number+" · "+r.birds)}}
+        if(records.isNotEmpty())OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{
+            val f=withContext(Dispatchers.IO){ReportShare.stage(context,"HatchTracker-Customer.xlsx",Workbook.make(value,records,true,ReportOptions(),records.last().day.toString()+" — "+records.first().day,ReportMedia.logo(context,value,ReportOptions())))}
+            ReportShare.share(context,f,MasterWorkbook.MIME)
+        }catch(e:Exception){error(e.localizedMessage?:"Share failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("مشاركة تقرير العميل","Share customer report"))}
+        TextButton(onClick={customerHistory=null}){Text(tr("رجوع","Back"))}
+        return
+    }
+    }
+    if((kind!=null||activeCatalog!=null)&&!newRecord&&edit==null){
         val k=kind?:activeCatalog!!
-        CatalogEditor(value,k,ar,busy,{item->try{persist(value.save(item))}catch(e:Exception){error(e.localizedMessage?:"Invalid item")}})
+        CatalogEditor(value,k,ar,busy,{item,done->try{persist(value.save(item),done)}catch(e:Exception){error(e.localizedMessage?:"Invalid item")}},{customerHistory=it},{id,delta->try{persist(value.moveProduct(id,delta))}catch(e:Exception){error(e.localizedMessage?:"Order failed")}})
         if(kind==null)TextButton(onClick={activeCatalog=null}){Text(tr("رجوع","Back"))}
         return
     }
@@ -165,6 +199,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             group.forEach{r->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                 Text("Hatch "+r.number+" · "+(names[r.customerId]?:r.customerId))
                 Text(r.birds.toString()+" · "+(names[r.methodId]?:r.methodId))
+                TextButton(onClick={detail=r}){Text(tr("التفاصيل","Details"))}
                 TextButton(onClick={attaching=r}){Text(tr("المرفقات","Attachments")+" ("+value.attachments.count{it.recordId==r.id}+")")}
                 Row{TextButton(onClick={edit=r}){Text(tr("تعديل","Edit"))};TextButton(onClick={deleting=r}){Text(tr("حذف","Delete"))}}
             }}}
@@ -204,7 +239,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         }
     }
 }
-@Composable private fun CatalogEditor(w:Workspace,k:CatalogKind,ar:Boolean,busy:Boolean,save:(CatalogItem)->Unit){
+@Composable private fun CatalogEditor(w:Workspace,k:CatalogKind,ar:Boolean,busy:Boolean,save:(CatalogItem,()->Unit)->Unit,history:(CatalogItem)->Unit,move:(String,Int)->Unit){
     fun tr(a:String,b:String)=if(ar)a else b
     var query by remember{mutableStateOf("")}
     var edit by remember{mutableStateOf<CatalogItem?>(null)}
@@ -221,14 +256,16 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         OutlinedTextField(address,{address=it},label={Text(tr("العنوان","Address"))},modifier=Modifier.fillMaxWidth())
         OutlinedTextField(notes,{notes=it},label={Text(tr("ملاحظات","Notes"))},modifier=Modifier.fillMaxWidth())
     }
-    Button(enabled=!busy&&name.isNotBlank(),onClick={save(CatalogItem(edit?.id?:Workspace.newId(),k,name,unit,edit?.archived?:false,phone,address,notes))},modifier=Modifier.fillMaxWidth()){Text(if(edit==null)tr("إضافة","Add") else tr("حفظ","Save"))}
+    Button(enabled=!busy&&name.isNotBlank(),onClick={save(CatalogItem(edit?.id?:Workspace.newId(),k,name,unit,edit?.archived?:false,phone,address,notes)){edit=null;name="";unit="";phone="";address="";notes=""}},modifier=Modifier.fillMaxWidth()){Text(if(edit==null)tr("إضافة","Add") else tr("حفظ","Save"))}
     TextButton(onClick={edit=null;name="";unit="";phone="";address="";notes=""}){Text(tr("مسح الحقول","Clear fields"))}
     OutlinedTextField(query,{query=it},label={Text(tr("بحث","Search"))},modifier=Modifier.fillMaxWidth())
     w.items.filter{it.kind==k&&it.name.contains(query,true)}.forEach{i->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
         Text(i.name+" "+i.unit)
         if(i.archived)Text(tr("مؤرشف","Archived"))
+        if(k==CatalogKind.CUSTOMER)TextButton(onClick={history(i)}){Text(tr("سجل العميل","Customer history"))}
+        if(k==CatalogKind.PRODUCT&&query.isBlank())Row{TextButton(enabled=!busy,onClick={move(i.id,-1)}){Text("↑ "+tr("أعلى","Up"))};TextButton(enabled=!busy,onClick={move(i.id,1)}){Text("↓ "+tr("أسفل","Down"))}}
         Row{TextButton(onClick={edit=i;name=i.name;unit=i.unit;phone=i.phone;address=i.address;notes=i.notes}){Text(tr("تعديل","Edit"))}
-        TextButton(enabled=!busy,onClick={save(i.copy(archived=!i.archived))}){Text(if(i.archived)tr("استعادة","Restore") else tr("أرشفة","Archive"))}}
+        TextButton(enabled=!busy,onClick={save(i.copy(archived=!i.archived)){}}){Text(if(i.archived)tr("استعادة","Restore") else tr("أرشفة","Archive"))}}
     }}}
 }
 @Composable private fun HatchEditor(w:Workspace,old:Hatch?,start:LocalDate,ar:Boolean,busy:Boolean,save:(Hatch,Boolean,Boolean)->Unit,cancel:()->Unit,error:(String)->Unit,addItem:(CatalogItem,(String)->Unit)->Unit){

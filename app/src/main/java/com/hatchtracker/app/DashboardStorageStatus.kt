@@ -15,13 +15,13 @@ import kotlinx.coroutines.*
     var excelDrive by remember{mutableStateOf(false)}
     var mediaDrive by remember{mutableStateOf(false)}
     LaunchedEffect(Unit){while(true){
-        withContext(Dispatchers.IO){
+        try{withContext(Dispatchers.IO){
             val p=LocalStore(c).read();val tree=p.attachments.treeUri
             val w=WorkspaceStore(c).read()
             val n=if(p.attachments.target==StorageTarget.DRIVE)w.attachments.count{tree==null||it.verifiedTree!=tree} else 0
             val m=MasterWorkbook(c)
             withContext(Dispatchers.Main){status=SyncWorker.status(c);pending=n;bound=m.bound()!=null&&m.matchesSelection(p.excel);excelDrive=p.excel.target==StorageTarget.DRIVE;mediaDrive=p.attachments.target==StorageTarget.DRIVE}
-        }
+        }}catch(e:CancellationException){throw e}catch(e:Exception){status="error"}
         delay(2000)
     }}
     OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -29,7 +29,7 @@ import kotlinx.coroutines.*
         Text("Excel: "+if(!excelDrive)tr("محلي","Local") else if(bound)tr("ملف مرتبط","Linked workbook") else tr("مطلوب الربط","Link required"))
         Text(tr("المرفقات: ","Attachments: ")+if(mediaDrive)tr("مزود الملفات","Document provider") else tr("محلي","Local"))
         if(pending>0)Text(tr("مرفقات معلقة: ","Pending attachments: ")+pending)
-        Text(when(status){"provider"->tr("تحقق المزود؛ الرفع السحابي غير مؤكد","Provider verified; cloud upload unconfirmed");"pending"->tr("عمليات معلقة؛ البيانات المحلية محفوظة","Pending operations; local data retained");"running"->tr("جارٍ الحفظ","Saving");"local"->tr("تم تحديث النسخة المحلية","Local copy updated");else->tr("لم يتم التحقق بعد","Not verified yet")})
+        Text(when(status){"provider"->tr("تحقق المزود؛ الرفع السحابي غير مؤكد","Provider verified; cloud upload unconfirmed");"pending"->tr("عمليات معلقة؛ البيانات المحلية محفوظة","Pending operations; local data retained");"running"->tr("جارٍ الحفظ","Saving");"local"->tr("تم تحديث النسخة المحلية","Local copy updated");"error"->tr("تعذر قراءة الحالة","Status unavailable");else->tr("لم يتم التحقق بعد","Not verified yet")})
         if(status=="pending")TextButton(onClick={SyncWorker.enqueue(c)}){Text(tr("إعادة المحاولة","Retry"))}
     }}
 }

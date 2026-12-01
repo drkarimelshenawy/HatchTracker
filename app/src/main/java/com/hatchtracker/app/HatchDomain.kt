@@ -20,7 +20,20 @@ data class Workspace(val items:List<CatalogItem>,val records:List<Hatch>,val att
         require(items.none{it.id!=item.id && it.kind==item.kind && it.name.trim().equals(item.name.trim(),true)}){"Duplicate name"}
         if(old!=null && old.kind==CatalogKind.PRODUCT && records.any{it.consumption.containsKey(old.id)})
             require(old.unit==item.unit){"Unit already used; archive and add a new product"}
-        return copy(items=items.filterNot{it.id==item.id}+item.copy(name=item.name.trim()))
+        val clean=item.copy(name=item.name.trim())
+        return copy(items=if(old==null)items+clean else items.map{if(it.id==item.id)clean else it})
+    }
+    /** Display order only; original eight workbook columns remain fixed. */
+    fun moveProduct(id:String,delta:Int):Workspace {
+        require(delta==1||delta==-1)
+        val indices=items.indices.filter{items[it].kind==CatalogKind.PRODUCT}
+        val at=indices.indexOfFirst{items[it].id==id}
+        require(at>=0)
+        val next=at+delta
+        if(next !in indices.indices)return this
+        val updated=items.toMutableList()
+        val a=indices[at];val b=indices[next];val first=updated[a];updated[a]=updated[b];updated[b]=first
+        return copy(items=updated)
     }
     fun save(record:Hatch):Workspace {
         require(record.number>0 && record.birds>0)
