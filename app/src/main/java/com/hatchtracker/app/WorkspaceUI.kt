@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
@@ -34,7 +35,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
 @Composable fun CatalogLinks(ar:Boolean,open:(CatalogKind)->Unit){
     CatalogKind.entries.forEach{k->OutlinedButton(onClick={open(k)},modifier=Modifier.fillMaxWidth()){Text(kindLabel(k,ar))}}
 }
-@Composable fun WorkspaceUI(store:WorkspaceStore,ar:Boolean,page:String,kind:CatalogKind?,back:()->Unit,error:(String)->Unit,editingChanged:(Boolean)->Unit={},navigate:(String)->Unit={},addRequested:Boolean=false,consumeAdd:()->Unit={}){
+@Composable fun WorkspaceUI(store:WorkspaceStore,ar:Boolean,page:String,kind:CatalogKind?,back:()->Unit,error:(String)->Unit,editingChanged:(Boolean)->Unit={},navigate:(String)->Unit={},addRequested:Boolean=false,consumeAdd:()->Unit={},scrollToTop:suspend ()->Unit={}){
     fun tr(a:String,b:String)=if(ar)a else b
     var w by remember(store){mutableStateOf<Workspace?>(null)}
     var loadError by remember(store){mutableStateOf(false)}
@@ -49,15 +50,17 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var from by rememberSaveable(page){mutableStateOf(LocalDate.now().toString())}
     var to by rememberSaveable(page){mutableStateOf(LocalDate.now().toString())}
     LaunchedEffect(addRequested,w!=null){if(addRequested&&w!=null){if(!busy){newDateText=if(page=="records")runCatching{LocalDate.parse(to).toString()}.getOrDefault(LocalDate.now().toString()) else LocalDate.now().toString();newRecord=true};consumeAdd()}}
-    var filterCustomer by remember{mutableStateOf("")}
-    var filterProduct by remember{mutableStateOf("")}
-    var filterMethod by remember{mutableStateOf("")}
+    var filterCustomer by rememberSaveable{mutableStateOf("")}
+    var filterProduct by rememberSaveable{mutableStateOf("")}
+    var filterMethod by rememberSaveable{mutableStateOf("")}
     var deleting by remember{mutableStateOf<Hatch?>(null)}
     var attachingId by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf<String?>(null)}
     val attaching=w?.records?.firstOrNull{it.id==attachingId}
-    var search by remember(page){mutableStateOf("")}
+    var search by rememberSaveable(page){mutableStateOf("")}
     var customerHistory by remember{mutableStateOf<CatalogItem?>(null)}
-    var detail by remember{mutableStateOf<Hatch?>(null)}
+    var detailId by rememberSaveable{mutableStateOf<String?>(null)}
+    val detail=w?.records?.firstOrNull{it.id==detailId}
+    LaunchedEffect(newRecord,editId,attachingId,detailId,customerHistory?.id,activeCatalog,editorGeneration){scrollToTop()}
     val isEditing=busy||attaching!=null||activeCatalog!=null||newRecord||edit!=null||customerHistory!=null||detail!=null
     SideEffect{editingChanged(isEditing)}
     DisposableEffect(Unit){onDispose{editingChanged(false)}}
@@ -92,7 +95,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         }catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}}
     }
     BackHandler(enabled=busy||attaching!=null||activeCatalog!=null||newRecord||edit!=null||customerHistory!=null||detail!=null){
-        if(!busy){if(attaching!=null)attachingId=null else if(detail!=null)detail=null else if(edit!=null||newRecord){editId=null;newRecord=false} else if(customerHistory!=null)customerHistory=null else activeCatalog=null}
+        if(!busy){if(attaching!=null)attachingId=null else if(detail!=null)detailId=null else if(edit!=null||newRecord){editId=null;newRecord=false} else if(customerHistory!=null)customerHistory=null else activeCatalog=null}
     
     }
     if(attaching!=null){
@@ -116,9 +119,9 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         if(r.notes.isNotBlank())FormGroup(tr("الملاحظات","Notes")){Text(r.notes)}
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             Button(onClick={attachingId=r.id},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("المرفقات","Attachments")+" ("+value.attachments.count{it.recordId==r.id}+")")}
-            OutlinedButton(onClick={detail=null;editId=r.id},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("تعديل","Edit"))}
+            OutlinedButton(onClick={detailId=null;editId=r.id},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("تعديل","Edit"))}
         }
-        TextButton(onClick={detail=null}){Text(tr("رجوع","Back"))}
+        TextButton(onClick={detailId=null}){Text(tr("رجوع","Back"))}
         return
     }
     customerHistory?.let{customer->
@@ -129,7 +132,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         val used=value.items.filter{it.kind==CatalogKind.PRODUCT&&t.consumption.containsKey(it.id)}
         if(used.isNotEmpty())FormGroup(tr("إجمالي الأصناف","Product totals")){used.forEach{DetailLine(it.name,t.consumption[it.id]?.toPlainString().orEmpty()+" "+it.unit)}}
         SectionTitle(tr("السجلات","Records")+" ("+records.size+")")
-        records.forEach{r->Card(onClick={detail=r},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+        records.forEach{r->Card(onClick={detailId=r.id},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
             Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 HatchIconTile(R.drawable.ht_egg)
                 Column(Modifier.weight(1f)){Text("Hatch "+r.number,style=MaterialTheme.typography.titleMedium);Text(r.day.toString(),style=MaterialTheme.typography.bodySmall)}
@@ -289,7 +292,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
                         }
                         HatchDivider()
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-                            TextButton(onClick={detail=r}){Text(tr("التفاصيل","Details"))}
+                            TextButton(onClick={detailId=r.id}){Text(tr("التفاصيل","Details"))}
                             TextButton(onClick={attachingId=r.id}){Text(tr("المرفقات","Attachments")+" ("+value.attachments.count{it.recordId==r.id}+")")}
                             var menu by remember(r.id){mutableStateOf(false)}
                             Box{

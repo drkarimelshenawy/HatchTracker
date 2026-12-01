@@ -105,12 +105,13 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         Box(Modifier.weight(1f).fillMaxWidth()){
         key(page,workingPage,directory,p.completed,p.step){
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp).padding(top=12.dp,bottom=if(showFab)92.dp else 20.dp),
+        val pageScroll=rememberScrollState()
+        Column(Modifier.fillMaxSize().verticalScroll(pageScroll).padding(horizontal=16.dp).padding(top=12.dp,bottom=if(showFab)92.dp else 20.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
             val kind=directory
             if(kind!=null) {
                 TextButton(enabled=!editingWorkspace,onClick={directory=null}) { Text(tr("رجوع","Back")) }
-                WorkspaceUI(workspaceStore,p.arabic,"catalog",kind,{directory=null},error,{editingWorkspace=it})
+                WorkspaceUI(workspaceStore,p.arabic,"catalog",kind,{directory=null},error,{editingWorkspace=it},scrollToTop={pageScroll.scrollTo(0)})
             } else if(!p.completed) {
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                     Text("${p.step+1} / 6")
@@ -218,7 +219,7 @@ class MainActivity : ComponentActivity() {
                     else -> {
                         MaintenanceBanner(p.arabic)
                         BulletinBanner(p.arabic)
-                        WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error,{editingWorkspace=it},{workingPage=it},addRequested,{addRequested=false})
+                        WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error,{editingWorkspace=it},{workingPage=it},addRequested,{addRequested=false},scrollToTop={pageScroll.scrollTo(0)})
 
                     }
                 }

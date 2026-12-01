@@ -123,6 +123,20 @@ class MasterWorkbook(private val context:Context) {
         }
         Unit
     }
+    /** Inspect the exact workbook in the selected folder, without creating or modifying a document. */
+    fun previewSelectedTree(selection:StorageChoice):Workspace=synchronized(lock){
+        check(selection.target==StorageTarget.DRIVE&&!selection.treeUri.isNullOrBlank()){"Select a workbook folder first"}
+        check(bound()==null){"Detach external workbook before restoring"}
+        requireSelection(selection)
+        check(WorkspaceStore(context).read().pristine()){"Restore requires an empty workspace"}
+        val tree=Uri.parse(selection.treeUri)
+        check(resolver.persistedUriPermissions.any{it.uri==tree&&it.isReadPermission&&it.isWritePermission}){"Persistent tree permission required"}
+        val journal=SafJournal(context,tree)
+        val uri=journal.child(journal.root(),"HatchTracker.xlsx",MIME,false)?:throw IOException("No HatchTracker.xlsx in selected folder")
+        val workspace=WorkbookRecovery.restore(provider(uri))
+        requireSelection(selection)
+        workspace
+    }
     fun exportLocal(workspace:Workspace,uri:Uri)=synchronized(lock){
         val bytes=materialize(workspace)
         check(provider(uri).isEmpty()){"Destination is not empty; no overwrite"}
