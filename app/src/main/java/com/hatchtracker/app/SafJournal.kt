@@ -26,6 +26,7 @@ class SafJournal(private val context:Context,private val tree:Uri) {
                 if(mime!=c.getString(2))throw IOException("Unexpected MIME: "+name)
                 found=DocumentsContract.buildDocumentUriUsingTree(tree,c.getString(0))
             }
+            if(c.extras.getBoolean(DocumentsContract.EXTRA_LOADING,false))throw IOException("Provider listing still loading; retry without creating duplicates")
         }?:throw IOException("Cannot list children")
         return found
     }
@@ -38,17 +39,17 @@ class SafJournal(private val context:Context,private val tree:Uri) {
     fun child(parent:Uri,name:String,mime:String,create:Boolean):Uri?=synchronized(lock){
         require(name.isNotBlank() && '/' !in name && name!="." && name!="..")
         val key="child:"+sha((tree.toString()+"\n"+parent+"\n"+name+"\n"+mime).toByteArray())
-        val known=prefs.getString(key,"").orEmpty()
-        if(known.isNotEmpty()&&known!="CREATING")return@synchronized checked(Uri.parse(known),name,mime)
-        val found=lookup(parent,name,mime)
-        if(found!=null){put(key,found.toString());return@synchronized found}
-        if(!create)return@synchronized null
-        if(known=="CREATING")throw IOException("Previous create uncertain; never recreate automatically")
-        put(key,"CREATING")
-        val created=DocumentsContract.createDocument(resolver,parent,mime,name)?:throw IOException("Provider denied or uncertain create")
-        val uri=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getDocumentId(created))
-        put(key,uri.toString())
-        checked(uri,name,mime)
+        ChildCreationJournal.resolve(
+            known=prefs.getString(key,"").orEmpty(),allowCreate=create,
+            lookup={lookup(parent,name,mime)?.toString()},
+            verify={checked(Uri.parse(it),name,mime).toString()},
+            persist={put(key,it)},
+            create={
+                DocumentsContract.createDocument(resolver,parent,mime,name)?.let{
+                    DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getDocumentId(it)).toString()
+                }
+            }
+        )?.let(Uri::parse)
     }
     fun read(uri:Uri,limit:Int=32*1024*1024):ByteArray{
         val stream=resolver.openInputStream(uri)?:throw IOException("No stream")

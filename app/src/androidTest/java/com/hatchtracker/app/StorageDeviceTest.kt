@@ -55,6 +55,8 @@ class StorageDeviceTest {
     @Test fun localDurabilityAndNewDeviceRestore(){
         guard();val a=Isolated(ctx);val b=Isolated(ctx)
         try{
+            val cm=ctx.getSystemService(android.net.ConnectivityManager::class.java)
+            assertFalse("Emulator still has a validated network",cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)==true)
             val source=WorkspaceStore(a)
             val seed=source.read()
             val w=fixture().copy(reportDefaults=ReportOptions(notes=false))
