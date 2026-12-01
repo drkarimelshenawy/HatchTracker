@@ -223,7 +223,7 @@ class MainActivity : ComponentActivity() {
                             Text(tr("إدارة التحصينات ومتابعة العمليات والسجلات والتقارير.","Vaccination management, operations tracking, records and reports."))
                         }
                         FormGroup(tr("الخصوصية والدعم","Privacy & support")){
-                            listOf(tr("الموقع الرسمي","Official website") to "https://hatchtracker.pages.dev/",tr("سياسة الخصوصية","Privacy policy") to "https://hatchtracker.pages.dev/privacy",tr("شروط الاستخدام","Terms of service") to "https://hatchtracker.pages.dev/terms").forEach{(label,url)->TextButton(onClick={try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){error(tr("تعذر فتح الرابط","Could not open link"))}}){Text(label)}}
+                            listOf(tr("الموقع الرسمي","Official website") to "https://hatchtracker.pages.dev/",tr("سياسة الخصوصية","Privacy policy") to "https://github.com/drkarimelshenawy/HatchTracker/blob/feat/initial-foundation/docs/PRIVACY.md",tr("شروط الاستخدام","Terms of service") to "https://hatchtracker.pages.dev/terms").forEach{(label,url)->TextButton(onClick={try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){error(tr("تعذر فتح الرابط","Could not open link"))}}){Text(label)}}
                         }
                         FormGroup(tr("التطوير","Development")){Text("Developed by K.A");BrandLogo(developer=true)}
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
