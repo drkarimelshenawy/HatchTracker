@@ -137,6 +137,14 @@ class MasterWorkbook(private val context:Context) {
         requireSelection(selection)
         workspace
     }
+    /** Recheck the reviewed source and restore while the binding lock is held.
+     * Local restore is the commit point; the worker can subsequently bind the exact existing workbook.
+     * Never overwrite a changed workbook or discard recovered data because binding is unavailable. */
+    fun restoreSelectedTree(selection:StorageChoice,reviewed:Workspace,store:WorkspaceStore)=synchronized(lock){
+        check(previewSelectedTree(selection)==reviewed){"Workbook changed; reopen recovery"}
+        requireSelection(selection)
+        store.restoreEmpty(reviewed)
+    }
     fun exportLocal(workspace:Workspace,uri:Uri)=synchronized(lock){
         val bytes=materialize(workspace)
         check(provider(uri).isEmpty()){"Destination is not empty; no overwrite"}

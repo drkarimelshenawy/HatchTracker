@@ -7,4 +7,5 @@ Baseline: a63a09a7 failed Kotlin compilation because WorkspaceUI lacked the vert
 - AppCore 78dc0108 contract and general checks passed, no live Firebase activation.
 - No formal final acceptance is asserted until the latest full build succeeds and actual Android visual/Drive/PDF/AppCore/signing checks pass.
 - Use docs/DEVICE-ACCEPTANCE.md for field test cases. Do not use real client data or clear a populated app. No APK installation is requested before the consolidated QA checkpoint.
+- Runtime workflow now uses a pinned ReactiveCircus emulator runner, bounded evidence collection and required test-case checks; execution remains unverified. Selected-folder confirmation and restore share the binding lock.
 - Remaining external gates: emulator boot / inspect screenshots, actual Excel and PDF print appearance, actual Google Drive and second-device restore, AppCore project-specific google-services.json and authorized pilot activation, permanent owner signing. No production deployment or merge.

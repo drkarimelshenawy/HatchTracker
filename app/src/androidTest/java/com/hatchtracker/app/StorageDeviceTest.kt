@@ -103,6 +103,7 @@ class StorageDeviceTest {
             val choice=StorageChoice(StorageTarget.DRIVE,"content://com.invalid.qa/tree/unavailable")
             LocalStore(a).save(Preferences(excel=choice))
             rejected{MasterWorkbook(a).bindSelectedTree(w,choice)}
+            rejected{MasterWorkbook(a).restoreSelectedTree(choice,Workspace.seeded(),store)}
             assertEquals(w,store.read())
         }finally{f.parentFile?.deleteRecursively();a.clean()}
     }
