@@ -11,7 +11,8 @@ data class Attachment(val id:String,val recordId:String,val name:String,val mime
 data class ProfessionalProfile(val engineer:String="",val job:String="",val company:String="",val phone:String="",val email:String="",val address:String="",val companyLogo:String="",val profilePhoto:String="") {
     fun media()=listOf(companyLogo,profilePhoto).filter{it.isNotBlank()}.distinct()
 }
-data class Workspace(val items:List<CatalogItem>,val records:List<Hatch>,val attachments:List<Attachment> = emptyList(),val profile:ProfessionalProfile=ProfessionalProfile()) {
+data class Workspace(val items:List<CatalogItem>,val records:List<Hatch>,val attachments:List<Attachment> = emptyList(),val profile:ProfessionalProfile=ProfessionalProfile(),val reportDefaults:ReportOptions?=null) {
+    fun pristine()=copy(reportDefaults=null)==seeded()
     fun nextNumber(day:LocalDate):Int = Math.addExact(records.filter{it.day==day}.maxOfOrNull{it.number} ?: 0,1)
     fun save(item:CatalogItem):Workspace {
         require(item.name.isNotBlank())

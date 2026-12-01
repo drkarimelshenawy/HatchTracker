@@ -53,13 +53,13 @@ import kotlinx.coroutines.withContext
             else OutlinedButton(enabled=!busy&&engine.matchesSelection(LocalStore(context).read().excel),onClick={run{engine.sync(store.read(),LocalStore(context).read().excel)
                 SyncWorker.enqueue(context)}},modifier=Modifier.fillMaxWidth()){Text(tr("مزامنة / إعادة المحاولة","Sync / retry"))}
             if(binding!=null&&pending&&!engine.matchesSelection(LocalStore(context).read().excel))OutlinedButton(enabled=!busy,onClick={detach=true},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ الكتابة المعلقة وفصل المرجع القديم","Archive pending write and detach old binding"))}
-            if(binding!=null&&!pending&&!engine.matchesSelection(LocalStore(context).read().excel))OutlinedButton(enabled=!busy,onClick={run{engine.forgetBinding()}},modifier=Modifier.fillMaxWidth()){Text(tr("فصل المرجع القديم (دون حذف الملف)","Detach old reference (keep file)"))}
+            if(binding!=null&&!pending)OutlinedButton(enabled=!busy,onClick={detach=true},modifier=Modifier.fillMaxWidth()){Text(tr("فصل المرجع القديم (دون حذف الملف)","Detach old reference (keep file)"))}
             Text(tr("يمكن استعادة بيانات ملف متوافق من خيار الاستعادة. لا تستبدل ملفًا مستخدمًا.","Restore a compatible workbook using the recovery option. Do not replace a used workbook."),style=MaterialTheme.typography.bodySmall)
             if(message.isNotEmpty())Text(message)
         }
     }
     if(detach)AlertDialog(onDismissRequest={detach=false},title={Text(tr("فصل الملف السابق؟","Detach previous workbook?"))},
-        text={Text(tr("سيتم الاحتفاظ بنسخة الكتابة المعلقة والنسخة السابقة داخل التطبيق. لن يتم تعديل الملف الخارجي أو حذفه. اختر مجلدًا مختلفًا للربط الجديد.","The pending write and previous bytes will be archived inside the app. The external file will not be changed or deleted. Use a different folder for the new binding."))},
-        confirmButton={TextButton(enabled=!busy,onClick={detach=false;run{engine.archivePendingAndDetach();SyncWorker.enqueue(context)}}){Text(tr("حفظ وفصل","Archive and detach"))}},
+        text={Text(if(pending)tr("سيتم الاحتفاظ بنسخة الكتابة المعلقة والنسخة السابقة داخل التطبيق. لن يتم تعديل الملف الخارجي أو حذفه. اختر مجلدًا مختلفًا للربط الجديد.","The pending write and previous bytes will be archived inside the app. The external file will not be changed or deleted. Use a different folder for the new binding.") else tr("سيتم فصل المرجع فقط دون حذف الملف. في حالة وجود سجلات اختر وجهة مختلفة لمنع إعادة الربط التلقائي.","Only detach the reference; the file will be retained. For a populated workspace select a different destination to avoid automatic rebinding."))},
+        confirmButton={TextButton(enabled=!busy,onClick={detach=false;run{if(engine.hasPending())engine.archivePendingAndDetach() else engine.forgetBinding();SyncWorker.enqueue(context)}}){Text(tr("حفظ وفصل","Archive and detach"))}},
         dismissButton={TextButton(onClick={detach=false}){Text(tr("إلغاء","Cancel"))}})
 }

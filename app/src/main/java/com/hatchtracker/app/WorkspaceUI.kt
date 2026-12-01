@@ -61,7 +61,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     if(value==null){Text(if(loadError)tr("تعذر قراءة البيانات؛ لم يتم تعديلها.","Could not read data; no changes made.") else tr("جارٍ القراءة","Loading"));return}
     var exportBytes by remember{mutableStateOf<ByteArray?>(null)}
     var exportMessage by remember{mutableStateOf("")}
-    var options by remember{mutableStateOf(ReportPreferences.read(context))}
+    var options by remember{mutableStateOf(value.reportDefaults?:ReportPreferences.read(context))}
     var pdfBytes by remember{mutableStateOf<ByteArray?>(null)}
     val pdfPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
         val bytes=pdfBytes;pdfBytes=null

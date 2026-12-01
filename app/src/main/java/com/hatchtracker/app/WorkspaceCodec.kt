@@ -18,7 +18,7 @@ object WorkspaceCodec {
             Hatch(r.getString("id"),LocalDate.parse(r.getString("day")),r.getInt("number"),r.getString("customer"),r.getLong("birds"),r.getString("method"),c.keys().asSequence().associateWith{BigDecimal(c.getString(it))},r.getString("notes"))
         }},root.optJSONArray("attachments")?.let{a->List(a.length()){i->a.getJSONObject(i).let{
             Attachment(it.getString("id"),it.getString("recordId"),it.getString("name"),it.getString("mime"),it.getLong("size"),it.getString("sha256"),it.getString("relativePath"),it.optString("verifiedTree").ifBlank{null})
-        }}}?:emptyList(),root.optJSONObject("profile")?.let{ProfessionalProfile(it.optString("engineer"),it.optString("job"),it.optString("company"),it.optString("phone"),it.optString("email"),it.optString("address"),it.optString("companyLogo"),it.optString("profilePhoto"))}?:ProfessionalProfile())
+        }}}?:emptyList(),root.optJSONObject("profile")?.let{ProfessionalProfile(it.optString("engineer"),it.optString("job"),it.optString("company"),it.optString("phone"),it.optString("email"),it.optString("address"),it.optString("companyLogo"),it.optString("profilePhoto"))}?:ProfessionalProfile(),root.optJSONObject("reportDefaults")?.let{ReportOptions(it.getBoolean("identity"),it.getBoolean("notes"),it.getBoolean("detailed"),it.getBoolean("refs"),it.getBoolean("logo"),it.getBoolean("photos"))})
     }
     fun encode(w:Workspace,portable:Boolean=false):ByteArray{
         val items=JSONArray();w.items.forEach{items.put(JSONObject().put("id",it.id).put("kind",it.kind.name).put("name",it.name).put("unit",it.unit).put("archived",it.archived).put("phone",it.phone).put("address",it.address).put("notes",it.notes))}
@@ -28,9 +28,11 @@ object WorkspaceCodec {
         val profile=JSONObject().put("engineer",p.engineer).put("job",p.job).put("company",p.company).put("phone",p.phone).put("email",p.email).put("address",p.address)
         if(p.companyLogo.isNotBlank())profile.put("companyLogo",p.companyLogo)
         if(p.profilePhoto.isNotBlank())profile.put("profilePhoto",p.profilePhoto)
-        return JSONObject().put("schema",1).put("items",items).put("records",rows).put("attachments",attachments).put("profile",profile).toString().toByteArray(Charsets.UTF_8)
+        val obj=JSONObject().put("schema",1).put("items",items).put("records",rows).put("attachments",attachments).put("profile",profile)
+        w.reportDefaults?.let{o->obj.put("reportDefaults",JSONObject().put("identity",o.identity).put("notes",o.notes).put("detailed",o.detailed).put("refs",o.attachmentReferences).put("logo",o.companyLogo).put("photos",o.photos))}
+        return obj.toString().toByteArray(Charsets.UTF_8)
     }
-    fun validate(w:Workspace):Workspace{
+    fun validate(w:Workspace,portable:Boolean=true):Workspace{
         require(w.profile.media().all{it.matches(Regex("[0-9a-f]{64}"))})
         require(w.items.map{it.id}.toSet().size==w.items.size)
         require(w.items.all{it.id.isNotBlank()&&it.name.isNotBlank()})
@@ -54,6 +56,6 @@ object WorkspaceCodec {
             val path=a.relativePath.split("/")
             require(path.size==6&&path.first()=="Attachments"&&path.last().startsWith(a.id+".")&&path.all{it.isNotBlank()&&it!="."&&it!=".."})
         }
-        return w.copy(attachments=w.attachments.map{it.copy(verifiedTree=null)})
+        return if(portable)w.copy(attachments=w.attachments.map{it.copy(verifiedTree=null)}) else w
     }
 }

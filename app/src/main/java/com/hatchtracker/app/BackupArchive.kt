@@ -64,7 +64,7 @@ class BackupArchive(private val context:Context){
     }
     fun restore(preview:Preview,store:WorkspaceStore){
         // A failed restore can leave only unreferenced local files, never a half-restored workspace.
-        check(store.read()==Workspace.seeded()&&MasterWorkbook(context).bound()==null){"Restore requires empty unbound workspace"}
+        check(store.read().pristine()&&MasterWorkbook(context).bound()==null){"Restore requires empty unbound workspace"}
         preview.workspace.attachments.forEach{a->
             val target=attachmentStore.file(a)
             if(target.exists()){attachmentStore.verified(a)}

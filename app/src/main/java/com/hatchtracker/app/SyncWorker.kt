@@ -52,11 +52,16 @@ class SyncWorker(context:Context,params:WorkerParameters):Worker(context,params)
                     }
                 }
             }
+            // Workbook-only recovery may contain references to files not yet restored on this device.
+            val files=AttachmentStore(ctx)
+            val media=ProfileMedia(ctx)
+            if(snapshot.attachments.any{!files.file(it).isFile||files.file(it).length()!=it.size} ||
+                snapshot.profile.media().any{!media.file(it).isFile})pending=true
             val workbook=MasterWorkbook(ctx)
             // When local storage is selected, never write to a previously bound external document.
             workbook.materialize(snapshot)
             if(prefs.excel.target==StorageTarget.DRIVE){
-                if(workbook.bound()==null){try{if(LocalStore(ctx).read().excel==prefs.excel)workbook.bindSelectedTree(snapshot,prefs.excel) else pending=true}catch(e:Exception){pending=true}}
+                if(workbook.bound()==null&&!snapshot.pristine()){try{if(LocalStore(ctx).read().excel==prefs.excel)workbook.bindSelectedTree(snapshot,prefs.excel) else pending=true}catch(e:Exception){pending=true}}
                 if(workbook.bound()==null||!workbook.matchesSelection(prefs.excel))pending=true
                 else {
                     // Reject stale destination selection: external binding needs explicit user confirmation.

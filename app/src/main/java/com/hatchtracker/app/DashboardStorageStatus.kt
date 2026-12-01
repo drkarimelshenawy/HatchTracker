@@ -18,7 +18,8 @@ import kotlinx.coroutines.*
         try{withContext(Dispatchers.IO){
             val p=LocalStore(c).read();val tree=p.attachments.treeUri
             val w=WorkspaceStore(c).read()
-            val n=if(p.attachments.target==StorageTarget.DRIVE)w.attachments.count{tree==null||it.verifiedTree!=tree} else 0
+            val engine=AttachmentStore(c)
+            val n=w.attachments.count{!engine.file(it).isFile||engine.file(it).length()!=it.size||(p.attachments.target==StorageTarget.DRIVE&&(tree==null||it.verifiedTree!=tree))}
             val m=MasterWorkbook(c)
             withContext(Dispatchers.Main){status=SyncWorker.status(c);pending=n;bound=m.bound()!=null&&m.matchesSelection(p.excel);excelDrive=p.excel.target==StorageTarget.DRIVE;mediaDrive=p.attachments.target==StorageTarget.DRIVE}
         }}catch(e:CancellationException){throw e}catch(e:Exception){status="error"}
