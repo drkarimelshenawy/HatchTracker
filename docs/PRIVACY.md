@@ -1,7 +1,9 @@
 # HatchTracker — Privacy / الخصوصية
-Effective: 1 December 2026 · Version 1.0.0
+Effective: 1 December 2026 · Version 1.1.0
 
 ## العربية
+- النسخ الجديدة والمزامنة الاختيارية تستخدم أرشيفات .htb مشفرة بكلمة استعادة يحددها المستخدم، تشمل سجلات العمل والملف المهني والمرفقات. تُحفظ كلمة الاستعادة محليًا بحماية Android Keystore؛ عند الانتقال إلى جهاز آخر يلزم إدخال الكلمة الأصلية. لا تُرسل إلى AppCore أو Drive. لا يمكن استرجاع كلمة مفقودة. النسخ القديمة أو ملفات Excel المصدرة قد تكون غير مشفرة.
+- ربط Google Drive عملية مستقلة عن تسجيل الدخول وتطلب صلاحية drive.file للملفات التي ينشئها التطبيق أو يصرح المستخدم له بالوصول إليها. عند تفعيل النسخ أو المزامنة تُرفع الأرشيفات المشفرة إلى Drive الخاص بالمستخدم، وتبقى النسخ السابقة متاحة. تحمل بيانات تعريف الملفات معرّفات إصدارات وبصمات تحقق. فصل Drive داخل التطبيق يوقف العمليات الجديدة، ويمكن إلغاء الإذن من حساب Google. لا يطلب التطبيق صلاحية Gmail.
 HatchTracker أداة لإدارة سجلات التحصين والتقارير. يمكن استخدامها محليًا دون حساب Google.
 - سجلات العمل والعملاء والصور والمرفقات والملفات الشخصية المهنية تُحفظ على الجهاز وفي المجلدات التي تختارها. لا تُرفع إلى قاعدة بيانات إدارة AppCore. قد يقوم مزود التخزين الذي تختاره، مثل Google Drive عبر منتقي ملفات Android، بمزامنتها وفق إعداداته وسياساته. نجاح الحفظ لدى المزود ليس إثباتًا لوصول الملف إلى السحابة.
 - عند اختيار تسجيل الدخول عبر Google والموافقة على التنويه، يستخدم التطبيق Firebase Authentication للتحقق من الهوية. يُسجل الاسم والبريد الموثقان ورقم الإصدار والمنصة وتاريخ أول وآخر تسجيل لدى إدارة التطبيق فقط. لا يطلب التطبيق صلاحيات قراءة Gmail أو محتوى Drive من خلال تسجيل الدخول، ولا يرسل رموز المصادقة إلى سجل الإدارة. تغيير الحساب لا ينقل مساحة العمل تلقائيًا.
@@ -10,6 +12,8 @@ HatchTracker أداة لإدارة سجلات التحصين والتقارير.
 - خدمات Google وFirebase ومزود التخزين المختار تطبق سياسات الخصوصية الخاصة بها. لا تُطلب منك مشاركة كلمة مرور Google أو مفتاح توقيع التطبيق.
 
 ## English
+- New backups and optional sync use encrypted .htb archives containing work records, professional profile and attachments. The recovery password is protected on the device by Android Keystore; another device needs the original password. It is not uploaded to AppCore or Drive. Lost passwords cannot be recovered. Legacy backups and exported Excel files may be unencrypted.
+- Connecting Google Drive is separate from sign-in and requests drive.file access to files created by or explicitly made available to the app. Enabling backup or sync uploads encrypted archives to the user's Drive; previous copies are retained. File metadata includes revision identifiers and integrity hashes. Disconnecting within the app stops new operations; revoke authorization in Google Account settings. No Gmail access is requested.
 HatchTracker manages vaccination records and reports and can be used locally without Google sign-in.
 - Work records, customer information, photos, attachments and optional professional profile data are stored on the device and in the folders you select. These records are not uploaded to the AppCore administration database. A selected document provider, including Google Drive through Android's file picker, may synchronize them under its own settings and policies. A provider write is not proof of cloud delivery.
 - Optional Google sign-in uses Firebase Authentication. After the account registration notice and consent, verified name and email, app version, platform, first and latest sign-in times are recorded for app administration. Sign-in does not grant access to Gmail or Drive contents; authentication tokens are not written to the administrative registry. Switching accounts does not automatically switch or restore a workspace.

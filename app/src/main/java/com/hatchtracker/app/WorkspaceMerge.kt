@@ -26,17 +26,25 @@ internal object WorkspaceMerge {
             choose(b.profile,l.profile,r.profile),choose(b.reportDefaults,l.reportDefaults,r.reportDefaults))
         return try{WorkspaceCodec.validate(result)}catch(e:Exception){throw SmartStorageConflict()}
     }
+    fun heads(revisions:List<DriveSmartStorage.Revision>):List<DriveSmartStorage.Revision>{
+        val byId=revisions.associateBy{it.entry.revision?:throw SmartStorageConflict()}
+        if(byId.size!=revisions.size||revisions.any{r->r.parents.distinct().size!=r.parents.size||r.parents.any{it !in byId}})throw SmartStorageConflict()
+        val children=mutableMapOf<String,MutableList<String>>()
+        val indegree=byId.mapValues{it.value.parents.size}.toMutableMap()
+        byId.forEach{(id,r)->r.parents.forEach{parent->children.getOrPut(parent){mutableListOf()}.add(id)}}
+        val queue=java.util.ArrayDeque<String>()
+        indegree.filterValues{it==0}.keys.forEach{queue.add(it)}
+        var visited=0
+        while(queue.isNotEmpty()){
+            val id=queue.removeFirst();visited++
+            children[id].orEmpty().forEach{child->val n=indegree.getValue(child)-1;indegree[child]=n;if(n==0)queue.add(child)}
+        }
+        if(visited!=revisions.size)throw SmartStorageConflict()
+        return byId.filterKeys{it !in children}.values.toList()
+    }
     fun head(revisions:List<DriveSmartStorage.Revision>):DriveSmartStorage.Revision?{
-        val ids=revisions.map{it.entry.revision}
-        if(ids.toSet().size!=ids.size||revisions.any{it.parent!=null&&it.parent !in ids})throw SmartStorageConflict()
-        val parents=revisions.mapNotNull{it.parent}.toSet()
-        val heads=revisions.filter{it.entry.revision !in parents}
-        if(heads.size>1||(revisions.isNotEmpty()&&heads.isEmpty()))throw SmartStorageConflict()
-        val head=heads.firstOrNull()?:return null
-        val seen=mutableSetOf<String>()
-        var current:DriveSmartStorage.Revision?=head
-        while(current!=null){val rev=current.entry.revision?:throw SmartStorageConflict();if(!seen.add(rev))throw SmartStorageConflict();val p=current.parent;current=revisions.firstOrNull{it.entry.revision==p}}
-        if(seen.size!=revisions.size)throw SmartStorageConflict()
-        return head
+        val heads=heads(revisions)
+        if(heads.size>1)throw SmartStorageConflict()
+        return heads.firstOrNull()
     }
 }

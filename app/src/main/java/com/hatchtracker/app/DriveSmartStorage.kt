@@ -149,14 +149,14 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
     fun backups():List<SmartBackupEntry>{
         return roots().flatMap{root->sub(root,"Backups",false)?.let{archiveEntries(it,"backup",root.path+"/Backups")}.orEmpty()}.distinctBy{it.id}
     }
-    data class Revision(val entry:SmartBackupEntry,val parent:String?)
+    data class Revision(val entry:SmartBackupEntry,val parents:List<String>)
     fun revisions():List<Revision>{
         return roots().flatMap{root->
         val data=sub(root,"Data",false)?:return@flatMap emptyList()
         archiveEntries(data,"sync",root.path+"/Data").map{entry->
             val meta=get(entry.id)
             require(entry.revision?.matches(Regex("[a-f0-9-]{36}"))==true&&entry.hash?.matches(Regex("[a-f0-9]{64}"))==true)
-            Revision(entry,prop(meta,"htParent").ifBlank{null})
+            Revision(entry,(listOf(prop(meta,"htParent"))+(2..16).map{prop(meta,"htParent"+it)}).filter{it.isNotBlank()})
         }}.distinctBy{it.entry.id}
     }
     private fun md5(file:File):String=file.inputStream().use{i->
@@ -229,17 +229,20 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
             return SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Backups",true,hash=hash,ownerUid=account.uid)
         }finally{file.delete()}
     }
-    fun publish(w:Workspace,password:String,parentRevision:String?):Revision{
+    fun publish(w:Workspace,password:String,parentRevision:String?):Revision=publish(w,password,listOfNotNull(parentRevision))
+    fun publish(w:Workspace,password:String,parents:List<String>):Revision{
+        require(parents.size<=16&&parents.distinct().size==parents.size)
         val root=ensureLayout()
         val data=sub(root,"Data",true)!!
         val hash=SmartArchives.hash(w)
         val revision=java.util.UUID.randomUUID().toString()
         val name="HatchTracker-Sync-"+revision+".htb"
-        val meta=JSONObject().put("htKind","sync").put("htRev",revision).put("htHash",hash).put("htParent",parentRevision.orEmpty())
+        val meta=JSONObject().put("htKind","sync").put("htRev",revision).put("htHash",hash).put("htParent",parents.firstOrNull().orEmpty())
+        parents.drop(1).forEachIndexed{i,parent->meta.put("htParent"+(i+2),parent)}
         val file=SmartArchives.create(c,w,password)
         try{
             val f=upload(data,name,meta,file)
-            return Revision(SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Data",true,revision,hash,account.uid),parentRevision)
+            return Revision(SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Data",true,revision,hash,account.uid),parents)
         }finally{file.delete()}
     }
 }

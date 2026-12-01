@@ -115,6 +115,27 @@ internal object SmartStorageCoordinator {
         val preview=SmartArchives.inspect(c,target,key)
         try{check(SmartArchives.hash(preview.workspace)==SmartArchives.hash(w))}finally{preview.close()}
     }
+    fun resolveWithLocal(c:Context)=synchronized(lock){
+        val a=account(c);val key=password(c)
+        if(legacyActive(c))throw SmartStorageConflict()
+        val store=WorkspaceStore(c);val local=store.read()
+        val drive=DriveSmartStorage.open(c);val heads=WorkspaceMerge.heads(drive.revisions())
+        check(heads.isNotEmpty()&&heads.size<=16&&!local.pristine()){"No current workspace to resolve"}
+        // Verify all current remote heads before accepting an explicit local resolution.
+        heads.forEach{drive.inspect(it.entry,key).close()}
+        preserve(c,local,key)
+        check(account(c).uid==a.uid&&BackupPasswordVault.get(c)==key&&SmartArchives.hash(store.read())==SmartArchives.hash(local))
+        val sent=drive.publish(local,key,heads.map{requireNotNull(it.entry.revision)})
+        SmartStoragePrefs.synced(c,a.uid,sent.entry)
+    }
+    fun changePassword(c:Context,value:String)=synchronized(lock){
+        if(BackupPasswordVault.get(c)!=value){
+            SmartStoragePrefs.enableSync(c,false)
+            SmartStoragePrefs.enableDriveBackup(c,false)
+            SmartStoragePrefs.enableLocal(c,false)
+            BackupPasswordVault.set(c,value)
+        }
+    }
     private fun legacyActive(c:Context):Boolean{
         val p=LocalStore(c).read()
         return p.excel.target==StorageTarget.DRIVE||p.attachments.target==StorageTarget.DRIVE||MasterWorkbook(c).bound()!=null

@@ -53,6 +53,7 @@ import java.time.format.DateTimeFormatter
     var driveTime by remember{mutableLongStateOf(SmartStoragePrefs.driveTime(c))}
     var syncTime by remember{mutableLongStateOf(SmartStoragePrefs.syncTime(c))}
     var syncState by remember{mutableStateOf(SmartStoragePrefs.syncStatus(c))}
+    var resolve by remember{mutableStateOf(false)}
     var chooser by remember{mutableStateOf<List<SmartBackupEntry>?>(null)}
     var selected by remember{mutableStateOf<SmartBackupEntry?>(null)}
     var preview by remember{mutableStateOf<BackupArchive.Preview?>(null)}
@@ -130,7 +131,7 @@ import java.time.format.DateTimeFormatter
         scope.launch{var awaiting=false;try{
             val a=requireNotNull(account)
             val grant=withContext(Dispatchers.IO){DriveAuthorization.request(c,a)}
-            if(grant.hasResolution()){awaiting=true;authorize.launch(IntentSenderRequest.Builder(requireNotNull(grant.pendingIntent).intentSender).build())}
+            if(grant.hasResolution()){authorize.launch(IntentSenderRequest.Builder(requireNotNull(grant.pendingIntent).intentSender).build());awaiting=true}
             else{check(grant.grantedScopes.contains(DriveAuthorization.SCOPE));SmartStoragePrefs.allowDiscovery(c)}
         }catch(e:CancellationException){throw e}catch(e:Exception){message=failure(e)}
         finally{if(!awaiting){busy=false;refresh()}}}
@@ -141,7 +142,7 @@ import java.time.format.DateTimeFormatter
     }
     fun inspect(entry:SmartBackupEntry){
         if(busy)return
-        if(entry.name.endsWith(".htb")&&!keyReady){message=tr("أدخل كلمة الاستعادة الأصلية أولًا.","Enter the original recovery password first.");keyEdit=true;return}
+        if(entry.name.endsWith(".htb")&&!keyReady){chooser=null;message=tr("أدخل كلمة الاستعادة الأصلية أولًا، ثم اختر النسخة مجددًا.","Enter the original recovery password first, then select the copy again.");keyEdit=true;return}
         chooser=null;busy=true;message=""
         scope.launch{try{
             val result=withContext(Dispatchers.IO){SmartStorageCoordinator.inspect(c,entry)}
@@ -158,7 +159,7 @@ import java.time.format.DateTimeFormatter
     FormGroup(tr("ذاكرة الهاتف","On this device")){
         Text(localPath.ifBlank{tr("HatchTracker · Documents/HatchTracker","HatchTracker · Documents/HatchTracker")},style=MaterialTheme.typography.bodySmall)
         if(discovery)Text(when(localState){"found"->tr("تم العثور على ","Found ")+localEntries.size+tr(" نسخة"," copies");"none"->tr("لا توجد نسخ في المجلدات المتاحة","No backups in accessible folders");"permission"->tr("اسمح بالوصول لمجلد HatchTracker للبحث","Allow access to HatchTracker to search");"error"->tr("لم يكتمل البحث","Search incomplete");else->tr("جارٍ البحث","Searching")})
-        if(!localWrite)OutlinedButton(enabled=!busy,onClick={localPicker.launch(LocalSmartStorage.initialUri())},modifier=Modifier.fillMaxWidth()){Text(tr("السماح بالوصول للمجلد","Allow folder access"))}
+        OutlinedButton(enabled=!busy,onClick={localPicker.launch(LocalSmartStorage.initialUri())},modifier=Modifier.fillMaxWidth()){Text(if(localWrite)tr("إتاحة المسار الآخر","Allow another location") else tr("السماح بالوصول للمجلد","Allow folder access"))}
         if(setup)DetailLine(tr("آخر نسخة","Last backup"),date(localTime))
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             if(setup)Button(enabled=!busy&&keyReady&&localWrite,onClick={runAction{SmartStorageCoordinator.backup(c,false)}},modifier=Modifier.weight(1f)){Text(tr("نسخ الآن","Back up now"))}
@@ -186,12 +187,12 @@ import java.time.format.DateTimeFormatter
     }
     if(!keyReady||keyEdit)FormGroup(tr("كلمة الاستعادة","Recovery password")){
         Text(tr("تُشفّر النسخ الجديدة بهذه الكلمة. احتفظ بها لاستخدامها عند تغيير الهاتف؛ لا يمكن استعادتها من التطبيق.","New copies are encrypted with this password. Keep it for a new phone; the app cannot recover it."),style=MaterialTheme.typography.bodySmall)
-        if(keyReady)Text(tr("النسخ القديمة تحتاج كلمتها الأصلية.","Older copies require their original password."),style=MaterialTheme.typography.bodySmall)
+        if(keyReady)Text(tr("النسخ القديمة تحتاج كلمتها الأصلية. تغيير الكلمة يوقف المزامنة والنسخ التلقائي لحين إعادة تفعيلهما.","Older copies require their original password. Changing it pauses sync and automatic backups until re-enabled."),style=MaterialTheme.typography.bodySmall)
         OutlinedTextField(password,{password=it},label={Text(tr("كلمة الاستعادة","Recovery password"))},singleLine=true,modifier=Modifier.fillMaxWidth(),visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
         OutlinedTextField(repeat,{repeat=it},label={Text(tr("تأكيد الكلمة","Confirm password"))},singleLine=true,modifier=Modifier.fillMaxWidth(),visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
         Button(enabled=!busy&&password.length in 8..256&&password==repeat,onClick={
             val value=password;password="";repeat="";keyEdit=false
-            runAction{BackupPasswordVault.set(c,value)}
+            runAction{SmartStorageCoordinator.changePassword(c,value)}
         },modifier=Modifier.fillMaxWidth()){Text(tr("حفظ كلمة الاستعادة","Save recovery password"))}
     }else TextButton(enabled=!busy,onClick={keyEdit=true}){Text(tr("تغيير كلمة الاستعادة","Change recovery password"))}
     if(setup)FormGroup(tr("المزامنة التلقائية","Automatic synchronization")){
@@ -200,7 +201,10 @@ import java.time.format.DateTimeFormatter
             Switch(checked=autoSync,enabled=!busy&&(autoSync||driveReady&&keyReady),onCheckedChange={v->autoSync=v;runAction{SmartStoragePrefs.enableSync(c,v)}})
         }
         DetailLine(tr("آخر مزامنة","Last sync"),date(syncTime))
-        if(syncState=="conflict")Text(tr("توجد تغييرات متعارضة أو ربط قديم. نسخك محفوظة؛ راجعها قبل الاستمرار.","Conflicting changes or a legacy link. Copies retained; review before continuing."),color=MaterialTheme.colorScheme.error)
+        if(syncState=="conflict"||driveState=="conflict"){
+            Text(tr("توجد تغييرات متعارضة أو ربط قديم. نسخك محفوظة؛ راجعها قبل الاستمرار.","Conflicting changes or a legacy link. Copies retained; review before continuing."),color=MaterialTheme.colorScheme.error)
+            if(driveReady&&keyReady)TextButton(enabled=!busy,onClick={resolve=true}){Text(tr("حل التعارض باعتماد بيانات هذا الجهاز","Resolve using this device"))}
+        }
         else if(syncState=="permission")Text(tr("أعد ربط Google Drive لاستكمال المزامنة.","Reconnect Drive to continue syncing."))
         else if(syncState=="pending")Text(tr("المزامنة في الانتظار. بياناتك المحلية محفوظة.","Sync pending. Local data retained."))
         Row(verticalAlignment=Alignment.CenterVertically){
@@ -218,6 +222,7 @@ import java.time.format.DateTimeFormatter
     }
     if(discovery)OutlinedButton(enabled=!busy,onClick={refresh()},modifier=Modifier.fillMaxWidth()){Text(tr("البحث مرة أخرى","Search again"))}
     if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
+    if(resolve)AlertDialog(onDismissRequest={resolve=false},title={Text(tr("اعتماد بيانات هذا الجهاز؟","Use this device’s data?"))},text={Text(tr("سيتم اعتماد بيانات هذا الجهاز كنسخة مشتركة جديدة بعد التحقق من النسخ المتعارضة. ستظل النسخ السابقة محفوظة في Drive ويمكن استعادتها. يمكنك إلغاء العملية واختيار نسخة أخرى أولًا.","This device becomes the new shared version after verifying conflicting copies. Previous Drive copies remain available to restore. You can cancel and choose a different copy first."))},confirmButton={TextButton(onClick={resolve=false;runAction{SmartStorageCoordinator.resolveWithLocal(c)}}){Text(tr("اعتماد","Confirm"))}},dismissButton={TextButton(onClick={resolve=false}){Text(tr("إلغاء","Cancel"))}})
     chooser?.let{entries->AlertDialog(onDismissRequest={chooser=null},title={Text(tr("اختر النسخة","Choose a copy"))},text={
         Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)){
             entries.forEach{entry->TextButton(onClick={inspect(entry)},modifier=Modifier.fillMaxWidth()){

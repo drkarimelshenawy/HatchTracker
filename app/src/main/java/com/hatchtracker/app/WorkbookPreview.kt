@@ -33,7 +33,7 @@ internal object WorkbookSheetReader{
                 while(xml.eventType!=XmlPullParser.END_DOCUMENT){
                     if(xml.eventType==XmlPullParser.START_TAG)when(xml.name){
                         "row"->{row=xml.getAttributeValue(null,"r")?.toIntOrNull()?:row+1;cells=mutableListOf();if(row>=first+30){more=true;break}}
-                        "c"->{val ref=xml.getAttributeValue(null,"r").orEmpty();col=0;ref.takeWhile{it in 'A'..'Z'}.forEach{col=col*26+it-'A'+1};col=(col-1).coerceAtLeast(0)}
+                        "c"->{val ref=xml.getAttributeValue(null,"r").orEmpty();col=0;ref.takeWhile{it in 'A'..'Z'}.forEach{col=col*26+(it-'A')+1};col=(col-1).coerceAtLeast(0)}
                         "t","v"->{val v=xml.nextText();if(row in first until first+30&&col<256){while(cells.size<=col)cells.add("");cells[col]=v}}
                     }
                     if(xml.eventType==XmlPullParser.END_TAG&&xml.name=="row"&&row in first until first+30)rows.add(cells.toList())
