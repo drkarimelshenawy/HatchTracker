@@ -41,6 +41,7 @@ object AppCoreInstallation {
     private val refreshAgain=AtomicBoolean(false)
     private val refreshLock=Any()
     @Volatile private var lastAttempt=-600000L
+    private var lastEffectivePermission:Boolean?=null
     private const val topic="appcore_v2_hatchtracker_android"
     private const val channel="ht_updates_v2"
     private fun prefs(c:Context)=c.getSharedPreferences("ht_appcore_installation",Context.MODE_PRIVATE)
@@ -60,10 +61,14 @@ object AppCoreInstallation {
     fun refresh(context:Context,force:Boolean=false){
         if(!configured())return
         val now=SystemClock.elapsedRealtime()
+        val effectivePermission=enabled(context)
         synchronized(refreshLock){
-            if(!force&&now-lastAttempt<300000L)return
-            if(!busy.compareAndSet(false,true)){if(force)refreshAgain.set(true);return}
+            // A system permission change must bypass the ordinary foreground throttle.
+            val permissionChanged=lastEffectivePermission!=effectivePermission
+            if(!force&&!permissionChanged&&now-lastAttempt<300000L)return
+            if(!busy.compareAndSet(false,true)){if(force||permissionChanged)refreshAgain.set(true);return}
             lastAttempt=now
+            lastEffectivePermission=effectivePermission
         }
         val c=context.applicationContext
         executor.execute{
@@ -150,13 +155,14 @@ class HatchMessagingService:FirebaseMessagingService(){
     var on by remember{mutableStateOf(AppCoreInstallation.consent(c))}
     var registration by remember{mutableStateOf(AppCoreInstallation.status(c))}
     var push by remember{mutableStateOf(AppCoreInstallation.notificationStatus(c))}
+    var effective by remember{mutableStateOf(AppCoreInstallation.enabled(c))}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
         on=granted;AppCoreInstallation.setConsent(c,granted)
     }
-    LaunchedEffect(Unit){while(true){registration=AppCoreInstallation.status(c);push=AppCoreInstallation.notificationStatus(c);delay(1500)}}
+    LaunchedEffect(Unit){while(true){on=AppCoreInstallation.consent(c);effective=AppCoreInstallation.enabled(c);registration=AppCoreInstallation.status(c);push=AppCoreInstallation.notificationStatus(c);delay(1500)}}
     OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp)){
         Text(tr("إشعارات التطبيق","App notifications"),style=MaterialTheme.typography.titleMedium)
-        if(!AppCoreInstallation.configured())Text(tr("الاتصال التجريبي بـ AppCore غير مفعّل في هذه النسخة.","AppCore pilot is not configured in this build."))
+        if(!AppCoreInstallation.configured())Text(tr("خدمة الإشعارات غير متاحة حاليًا. يمكنك استخدام التطبيق بصورة طبيعية.","Notifications are currently unavailable. You can continue using the app."))
         else{
             Text(tr("تسجيل الجهاز: ","Device registration: ")+when(registration){"accepted"->tr("تم","Accepted");else->tr("غير مؤكد","Unconfirmed")})
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
@@ -166,7 +172,15 @@ class HatchMessagingService:FirebaseMessagingService(){
                     else{on=value;AppCoreInstallation.setConsent(c,value)}
                 })
             }
-            Text(tr("حالة الإشعارات: ","Notification status: ")+when(push){"accepted"->tr("تم الاشتراك","Subscribed");"disabled"->tr("متوقفة","Disabled");else->tr("غير مؤكدة","Unconfirmed")})
+            if(on&&!effective){
+                Text(tr("الإشعارات محظورة في إعدادات الهاتف.","Notifications are blocked in phone settings."),style=MaterialTheme.typography.bodySmall)
+                TextButton(onClick={runCatching{c.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,c.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}}){Text(tr("فتح إعدادات الهاتف","Open phone settings"))}
+            }
+            Text(tr("حالة الإشعارات: ","Notification status: ")+when{
+                !effective->tr("متوقفة على هذا الجهاز","Disabled on this device")
+                push=="accepted"->tr("مفعّلة","Enabled")
+                else->tr("في انتظار الاتصال","Awaiting connection")
+            })
         }
     }}
 }
