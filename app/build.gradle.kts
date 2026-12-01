@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 val pilotRequested = providers.gradleProperty("hatchtrackerAppCorePilot").orNull == "true"
+val accountsRegistry = providers.gradleProperty("hatchtrackerAccountsRegistry").orNull == "true"
+require(!accountsRegistry || pilotRequested) { "Account registry requires the configured AppCore pilot" }
 if (pilotRequested) {
     val config = file("google-services.json")
     require(config.isFile) { "HatchTracker Android Firebase configuration is required for the AppCore pilot" }
@@ -28,6 +30,7 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         buildConfigField("boolean", "APPCORE_PILOT", pilotRequested.toString())
+        buildConfigField("boolean", "ACCOUNTS_REGISTRY", accountsRegistry.toString())
     }
     testOptions { unitTests.all { it.systemProperty("hatchtracker.qa.samples", layout.buildDirectory.dir("qa-samples").get().asFile.absolutePath) } }
     buildFeatures { compose = true; buildConfig = true }
@@ -37,6 +40,9 @@ android {
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-auth")
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-messaging")
     implementation("androidx.core:core-ktx:1.15.0")

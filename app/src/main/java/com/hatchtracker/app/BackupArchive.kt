@@ -26,6 +26,8 @@ class BackupArchive(private val context:Context){
         val files=portable.attachments.associateWith{attachmentStore.verified(it)}
         val media=portable.profile.media().associateWith{profileMedia.bytes(it)}
         val json=WorkspaceCodec.encode(portable,true);require(json.size<=32*1024*1024)
+        require(1+files.size+media.size<=20001){"Backup entry limit"}
+        require(files.keys.sumOf{it.size}+media.values.sumOf{it.size.toLong()}+json.size<=limit+32L*1024*1024){"Backup size limit"}
         ZipOutputStream(out).use{z->
             fun part(name:String,write:()->Unit){z.putNextEntry(ZipEntry(name));write();z.closeEntry()}
             part("workspace.json"){z.write(json)}

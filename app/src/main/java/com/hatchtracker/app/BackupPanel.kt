@@ -33,8 +33,8 @@ import kotlinx.coroutines.*
         }}catch(e:Exception){message=e.localizedMessage?:"Invalid backup"}finally{busy=false}}}
     }
     FormGroup(tr("النسخ الاحتياطي الكامل","Full backup")){
-        Text(tr("يشمل البيانات والمرفقات. الملف غير مشفر؛ احفظه في مكان خاص.","Includes data and attachments. Not encrypted; keep it in private storage."))
-        Button(enabled=!busy,onClick={export.launch("HatchTracker-Backup-"+java.time.LocalDate.now()+".zip")},modifier=Modifier.fillMaxWidth()){Text(tr("إنشاء نسخة احتياطية","Create backup"))}
+        Text(tr("نسخة ZIP كاملة تشمل السجلات والملف المهني والمرفقات. اختر الجهاز أو Google Drive من نافذة حفظ الملفات. النسخة غير مشفرة؛ احفظها في مكان خاص.","Complete ZIP with records, profile and attachments. Choose this device or Google Drive in the file picker. The backup is not encrypted; keep it private."),style=MaterialTheme.typography.bodySmall)
+        Button(enabled=!busy,onClick={export.launch("HatchTracker-Backup-"+java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))+".zip")},modifier=Modifier.fillMaxWidth()){Text(tr("إنشاء نسخة احتياطية","Create backup"))}
         OutlinedButton(enabled=!busy,onClick={restorePicker.launch(arrayOf("application/zip","application/octet-stream"))},modifier=Modifier.fillMaxWidth()){Text(tr("استعادة نسخة احتياطية","Restore backup"))}
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(message.isNotBlank())Text(message)

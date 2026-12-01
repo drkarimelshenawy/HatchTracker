@@ -60,7 +60,7 @@ class VisualDeviceTest{
                 val headings=listOf("HatchTracker",tr("اختر لغتك","Choose your language"),tr("اختر المظهر","Choose appearance"),tr("تفضيلات التخزين","Storage preferences"),tr("جهّز بيئة عملك","Set up your workspace"),tr("أنت جاهز","You're ready"))
                 headings.forEachIndexed{i,label->
                     find(label);shot(prefix+"-onboarding-"+(i+1))
-                    tap(when(i){0->tr("ابدأ الآن","Get started");5->tr("الدخول إلى التطبيق","Open application");else->tr("التالي","Next")})
+                    tap(when(i){0->tr("المتابعة بحساب محلي","Continue locally");5->tr("الدخول إلى التطبيق","Open application");else->tr("التالي","Next")})
                 }
                 find(tr("نظرة عامة","Overview"));shot(prefix+"-home")
                 val fab=By.desc(tr("تسجيل Hatch جديد","New hatch"))

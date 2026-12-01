@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity() {
         }
         fun choose(kind:StorageKind) { pending=kind; picker.launch(null) }
         BackHandler(enabled = directory != null || page != "home" || (p.completed&&workingPage!="home") || (!p.completed && p.step>0)) {
-            if(directory!=null) directory=null else if(page!="home") page=if(page in listOf("profile","about","updates","storage","personalization","notifications"))"settings" else "home" else if(p.completed)workingPage="home" else save(p.copy(step=p.step-1))
+            if(directory!=null) directory=null else if(page!="home") page=if(page in listOf("profile","account","about","updates","storage","personalization","notifications"))"settings" else "home" else if(p.completed)workingPage="home" else save(p.copy(step=p.step-1))
         }
         var editingWorkspace by remember { mutableStateOf(false) }
         var addRequested by rememberSaveable{mutableStateOf(false)}
@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
                 }
                 LinearProgressIndicator(progress={ (p.step+1)/6f },modifier=Modifier.fillMaxWidth().height(5.dp))
                 when(p.step) {
-                    0 -> { BrandLogo(); PageHeading("HatchTracker",tr("مرحبًا بك في إدارة عمليات تحصين الدواجن","Welcome to poultry vaccination management")); FormGroup(tr("مساحة عملك","Your workspace")){DetailLine(tr("السجلات","Records"),tr("تسجيل ومتابعة","Track & manage"));HatchDivider();DetailLine(tr("التقارير","Reports"),"Excel / PDF");HatchDivider();DetailLine(tr("التخزين","Storage"),tr("بياناتك تحت سيطرتك","Your data, your choice"))} }
+                    0 -> { BrandLogo(); PageHeading("HatchTracker",tr("إدارة التحصينات ومتابعة العمليات","Vaccination management & operations tracking")); AccountPanel(this@MainActivity,p.arabic,onContinue={save(p.advance())}); }
                     1 -> { Heading(tr("اختر لغتك","Choose your language"))
                         Option("العربية",p.arabic){save(p.copy(arabic=true))}
                         Option("English",!p.arabic){save(p.copy(arabic=false))} }
@@ -137,7 +137,7 @@ class MainActivity : ComponentActivity() {
                         }}
                     }
                 }
-                Button(onClick={save(p.advance())},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)) {
+                if(p.step!=0)Button(onClick={save(p.advance())},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)) {
                     Text(when(p.step){0->tr("ابدأ الآن","Get started");5->tr("الدخول إلى التطبيق","Open application");else->tr("التالي","Next")})
                 }
                 if(p.step>0) TextButton(onClick={save(p.copy(step=p.step-1))}){Text(tr("السابق","Previous"))}
@@ -146,7 +146,9 @@ class MainActivity : ComponentActivity() {
                 when(page) {
                     "settings" -> {
                         HatchHeader(tr("الإعدادات","Settings"),tr("إدارة التطبيق وتفضيلاته","App preferences and management"))
-                        SettingsGroup(tr("الهوية المهنية","Professional identity")){
+                        SettingsGroup(tr("الحساب والهوية المهنية","Account & professional identity")){
+                            SettingsRow(tr("الحساب وتسجيل الدخول","Account & sign-in"),R.drawable.ht_person){page="account"}
+                            HatchDivider()
                             SettingsRow(tr("الملف التعريفي المهني","Professional profile"),R.drawable.ht_person){page="profile"}
                         }
                         SettingsGroup(tr("الإدارة","Management")){
@@ -171,8 +173,14 @@ class MainActivity : ComponentActivity() {
                             SettingsRow(tr("إعادة الجولة التعريفية","Show introduction again"),R.drawable.ht_play){save(p.copy(completed=false,step=0));page="home"}
                         }
                     }
+                    "account" -> {
+                        PageHeading(tr("الحساب","Account"),tr("اختر طريقة الدخول إلى مساحة عملك","Choose how to access your workspace"))
+                        AccountPanel(this@MainActivity,p.arabic,onContinue={page="settings"})
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
                     "storage" -> {
                         PageHeading(tr("البيانات والتخزين","Data & storage"),tr("إدارة الملفات والنسخ والاستعادة","Manage files, backups and recovery"))
+                        Text(tr("تُحفظ بيانات العمل محليًا دائمًا. اختر مجلداتك للمزامنة والاستعادة؛ تسجيل Google لا يربط الملفات تلقائيًا.","Your workspace is always saved locally. Choose folders for sync and recovery; Google sign-in does not automatically link files."),style=MaterialTheme.typography.bodySmall)
                         StorageOptions(p,save,::choose)
                         WorkbookSettings(workspaceStore,p.arabic)
                         RecoveryPanel(workspaceStore,p.arabic)
@@ -202,7 +210,7 @@ class MainActivity : ComponentActivity() {
                         BrandLogo()
                         Heading("HatchTracker")
                         Text(tr("الإصدار","Version")+" "+BuildConfig.VERSION_NAME)
-                        Text(tr("إدارة عمليات تحصين الدواجن وتنظيم البيانات والسجلات.","Poultry vaccination management."))
+                        Text(tr("إدارة التحصينات ومتابعة العمليات والسجلات والتقارير.","Vaccination management, operations tracking, records and reports."))
                         HorizontalDivider()
                         Text("Developed by K.A")
                         BrandLogo(developer=true)

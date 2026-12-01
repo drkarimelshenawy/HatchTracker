@@ -27,11 +27,11 @@ import kotlinx.coroutines.withContext
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null){val target=selecting;saving=true;scope.launch{try{val id=withContext(Dispatchers.IO){media.stage(uri)};draft=if(target=="logo")draft.copy(companyLogo=id) else draft.copy(profilePhoto=id);saved=false}catch(e:Exception){error(e.localizedMessage?:"Image selection failed")}finally{saving=false}}}
     }
-    LaunchedEffect(store){try{val w=withContext(Dispatchers.IO){store.read()};original=w;draft=w.profile}catch(e:Exception){error(e.localizedMessage?:"Read failed")}}
+    LaunchedEffect(store){try{val w=withContext(Dispatchers.IO){store.read()};original=w;val account=GoogleAccountSession.current(ctx);draft=if(account==null)w.profile else w.profile.copy(engineer=w.profile.engineer.ifBlank{account.name},email=w.profile.email.ifBlank{account.email})}catch(e:Exception){error(e.localizedMessage?:"Read failed")}}
     PageHeading(tr("الملف التعريفي المهني","Professional profile"),tr("هوية اختيارية لعرضها في التقارير","Optional identity for your reports"))
     if(original==null){Text(tr("لم يتم تحميل الملف","Profile not loaded"));return}
     FormGroup(tr("البيانات المهنية","Professional details")){
-    OutlinedTextField(draft.engineer,{draft=draft.copy(engineer=it);saved=false},label={Text(tr("اسم المهندس","Engineer name"))},modifier=Modifier.fillMaxWidth())
+    OutlinedTextField(draft.engineer,{draft=draft.copy(engineer=it);saved=false},label={Text(tr("اسم المهندس","Engineer name"))},prefix={Text(tr("م. ","Eng. "))},modifier=Modifier.fillMaxWidth())
     OutlinedTextField(draft.job,{draft=draft.copy(job=it);saved=false},label={Text(tr("المسمى الوظيفي","Job title"))},modifier=Modifier.fillMaxWidth())
     OutlinedTextField(draft.company,{draft=draft.copy(company=it);saved=false},label={Text(tr("الشركة","Company"))},modifier=Modifier.fillMaxWidth())
     }
