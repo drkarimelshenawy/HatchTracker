@@ -46,7 +46,15 @@ class MasterWorkbook(private val context:Context) {
     private fun selectionToken(choice:StorageChoice)=choice.target.name+"|"+choice.treeUri.orEmpty()
     fun matchesSelection(choice:StorageChoice)=prefs.getString("selection",null)==selectionToken(choice)
     fun forgetBinding(){synchronized(lock){check(!hasPending()){"Resolve or preserve pending write before changing binding"};check(prefs.edit().remove("uri").remove("selection").commit()){"Cannot clear binding"}}}
+    private fun requireCurrent(workspace:Workspace){
+        fun portable(w:Workspace)=w.copy(attachments=w.attachments.map{it.copy(verifiedTree=null)})
+        check(portable(WorkspaceStore(context).read())==portable(workspace)){"Local data changed; retry with latest workspace"}
+    }
+    private fun requireSelection(selection:StorageChoice){
+        check(LocalStore(context).read().excel==selection){"Excel destination changed; old file retained"}
+    }
     fun materialize(workspace:Workspace):ByteArray=synchronized(lock){
+        requireCurrent(workspace)
         val bytes=Workbook.make(workspace)
         if(bytes.size>LIMIT)throw IOException("Workbook size limit")
         atomic(local,bytes)
@@ -70,10 +78,12 @@ class MasterWorkbook(private val context:Context) {
     fun bindSelectedTree(workspace:Workspace,selection:StorageChoice)=synchronized(lock){
         check(selection.target==StorageTarget.DRIVE && !selection.treeUri.isNullOrBlank())
         check(bound()==null){"Existing binding retained"}
+        requireCurrent(workspace);requireSelection(selection)
         val tree=Uri.parse(selection.treeUri)
         val access=resolver.persistedUriPermissions.any{it.uri==tree&&it.isReadPermission&&it.isWritePermission}
         check(access){"Persistent tree permission required"}
         val journal=SafJournal(context,tree)
+        requireSelection(selection)
         val uri=journal.child(journal.root(),"HatchTracker.xlsx",MIME,true)?:throw IOException("Workbook unavailable")
         val before=provider(uri)
         if(before.isEmpty()){
@@ -103,6 +113,7 @@ class MasterWorkbook(private val context:Context) {
         val actual=provider(uri)
         if(!actual.contentEquals(target)){
             if(!actual.contentEquals(before))throw IOException("Provider workbook differs; external change or interrupted write. No overwrite.")
+            check(matchesSelection(LocalStore(context).read().excel)){"Excel destination changed; pending write retained"}
             (resolver.openOutputStream(uri,"wt")?:throw IOException("No provider write stream")).use{it.write(target);it.flush()}
             if(!provider(uri).contentEquals(target))throw IOException("Provider readback differs; pending retained")
         }
@@ -113,6 +124,7 @@ class MasterWorkbook(private val context:Context) {
     /** Manual retry/reconcile in this phase. An unresolved previous write is reconciled first. */
     fun sync(workspace:Workspace,selection:StorageChoice)=synchronized(lock){
         check(matchesSelection(selection)){"Selected destination changed; old workbook retained"}
+        requireSelection(selection)
         val target=materialize(workspace)
         val uri=Uri.parse(bound()?:throw IOException("No linked workbook"))
         finishPending(uri)
@@ -120,6 +132,7 @@ class MasterWorkbook(private val context:Context) {
         val actual=provider(uri)
         if(!actual.contentEquals(old))throw IOException("External change detected; no overwrite")
         if(target.contentEquals(old))return@synchronized
+        requireCurrent(workspace);requireSelection(selection)
         atomic(pending,target);state("pendingHash",digest(target));finishPending(uri)
     }
     fun hasPending():Boolean=prefs.contains("pendingHash")

@@ -87,7 +87,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     
     }
     if(attaching!=null){
-        AttachmentPanel(value,attaching!!,ar,busy,{updated->persist(updated)},{attaching=null},error)
+        AttachmentPanel(value,attaching!!,ar,busy,{updated->persist(updated)},{attaching=null},error,{w=it})
         return
     }
     if(!newRecord&&edit==null){

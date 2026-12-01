@@ -24,6 +24,14 @@ data class Workspace(val items:List<CatalogItem>,val records:List<Hatch>,val att
         return copy(items=if(old==null)items+clean else items.map{if(it.id==item.id)clean else it})
     }
     /** Display order only; original eight workbook columns remain fixed. */
+    fun addAttachment(a:Attachment):Workspace {
+        require(records.any{it.id==a.recordId}){"Hatch no longer exists"}
+        val existing=attachments.firstOrNull{it.id==a.id}
+        require(existing==null||existing==a){"Attachment identifier collision"}
+        if(existing!=null||attachments.any{it.recordId==a.recordId&&it.sha256==a.sha256&&it.size==a.size})return this
+        require(attachments.none{it.relativePath==a.relativePath}){"Attachment path collision"}
+        return copy(attachments=attachments+a)
+    }
     fun moveProduct(id:String,delta:Int):Workspace {
         require(delta==1||delta==-1)
         val indices=items.indices.filter{items[it].kind==CatalogKind.PRODUCT}

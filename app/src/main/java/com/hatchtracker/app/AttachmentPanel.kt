@@ -1,6 +1,7 @@
 package com.hatchtracker.app
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
@@ -17,7 +18,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
-@Composable fun AttachmentPanel(w:Workspace,r:Hatch,ar:Boolean,busy:Boolean,save:(Workspace)->Unit,back:()->Unit,error:(String)->Unit){
+@Composable fun AttachmentPanel(w:Workspace,r:Hatch,ar:Boolean,busy:Boolean,save:(Workspace)->Unit,back:()->Unit,error:(String)->Unit,reload:(Workspace)->Unit){
     fun tr(a:String,b:String)=if(ar)a else b
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
@@ -26,12 +27,32 @@ import java.util.UUID
     var remove by remember{mutableStateOf<Attachment?>(null)}
     var capturePath by rememberSaveable{mutableStateOf("")}
     var status by remember{mutableStateOf("")}
+    BackHandler(enabled=running||busy){}
     fun stage(uris:List<Uri>){
         if(uris.isEmpty()||running||busy)return
         running=true
         scope.launch{try{
-            val staged=withContext(Dispatchers.IO){uris.map{engine.stage(it,r)}}
-            save(w.copy(attachments=w.attachments+staged))
+            var failures=0
+            var duplicates=0
+            var added=0
+            val store=WorkspaceStore(context)
+            for(uri in uris){
+                try{
+                    val result=withContext(Dispatchers.IO){
+                        val a=engine.stage(uri,r)
+                        val current=store.appendAttachment(a)
+                        val accepted=current.attachments.any{it.id==a.id}
+                        // Only discard the newly staged, unreferenced duplicate, never an existing file.
+                        if(!accepted)engine.file(a).delete()
+                        current to accepted
+                    }
+                    reload(result.first)
+                    if(result.second)added++ else duplicates++
+                }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                catch(e:Exception){failures++}
+            }
+            status=tr("تمت الإضافة: ","Added: ")+added+" · "+tr("مكرر: ","Duplicates: ")+duplicates+" · "+tr("تعذر: ","Failed: ")+failures
+            if(failures>0)error(tr("تعذر حفظ بعض المرفقات. تم الاحتفاظ بالمرفقات التي نجح حفظها.","Some attachments failed. Successfully saved attachments were retained."))
         }catch(e:Exception){error(e.localizedMessage?:"Attachment staging failed")}finally{running=false}}
     }
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){stage(it)}
@@ -54,7 +75,10 @@ import java.util.UUID
     if(tree!=null)OutlinedButton(enabled=!busy&&!running&&rows.any{it.verifiedTree!=tree},onClick={
         running=true;status=""
         scope.launch{try{
-            val synced=withContext(Dispatchers.IO){rows.map{if(it.verifiedTree==tree)it else engine.sync(it,Uri.parse(tree))}}
+            val synced=withContext(Dispatchers.IO){rows.map{
+                check(LocalStore(context).read().attachments.treeUri==tree){"Attachment destination changed"}
+                if(!engine.file(it).exists())engine.recover(it,Uri.parse(tree)) else if(it.verifiedTree==tree)it else engine.sync(it,Uri.parse(tree))
+            }}
             val byId=synced.associateBy{it.id}
             save(w.copy(attachments=w.attachments.map{byId[it.id]?:it}))
             status=tr("تم التحقق من قراءة الملفات لدى المزود؛ الرفع السحابي غير مؤكد.","Provider readback verified; cloud upload not confirmed.")

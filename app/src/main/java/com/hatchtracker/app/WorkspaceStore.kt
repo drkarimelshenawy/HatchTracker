@@ -43,6 +43,13 @@ class WorkspaceStore(private val context:Context){
         if(schedule) SyncWorker.enqueue(context)
         Unit
     }
+    /** Commit each staged file independently so a later import failure cannot discard earlier references. */
+    fun appendAttachment(a:Attachment):Workspace=synchronized(lock){
+        val current=read()
+        val next=current.addAttachment(a)
+        if(next!=current){write(next);SyncWorker.enqueue(context)}
+        next
+    }
     fun restoreEmpty(w:Workspace)=synchronized(lock){
         check(read()==Workspace.seeded()){"Restore requires a new, empty workspace; existing data retained"}
         check(MasterWorkbook(context).bound()==null){"Detach external workbook before restoring"}
