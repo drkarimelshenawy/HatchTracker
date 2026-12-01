@@ -1,5 +1,7 @@
 package com.hatchtracker.app
 
+import android.app.DatePickerDialog
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -41,6 +43,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var filterMethod by remember{mutableStateOf("")}
     var deleting by remember{mutableStateOf<Hatch?>(null)}
     var attaching by remember{mutableStateOf<Hatch?>(null)}
+    var search by remember(page){mutableStateOf("")}
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
     LaunchedEffect(store){try{w=withContext(Dispatchers.IO){store.read()}}catch(e:Exception){loadError=true;error(e.localizedMessage?:"Read failed")}}
@@ -74,6 +77,9 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             exportMessage=tr("تم حفظ التقرير لدى مزود الملفات والتحقق من القراءة؛ الرفع السحابي غير مؤكد.","Report saved and read back; cloud upload not confirmed.")
         }catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}}
     }
+    BackHandler(enabled=attaching!=null||activeCatalog!=null||newRecord||edit!=null){
+        if(!busy){if(attaching!=null)attaching=null else if(activeCatalog!=null)activeCatalog=null else {edit=null;newRecord=false}}
+    }
     if(attaching!=null){
         AttachmentPanel(value,attaching!!,ar,busy,{updated->persist(updated)},{attaching=null},error)
         return
@@ -88,10 +94,14 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         val current=edit
         key(editorGeneration) { HatchEditor(value,current,newDate,ar,busy,{r,next->
             try{persist(value.save(r)){edit=null;newRecord=next;newDate=r.day;editorGeneration++}}catch(e:Exception){error(e.localizedMessage?:"Invalid record")}
-        },{edit=null;newRecord=false},error) }
+        },{edit=null;newRecord=false},error,{item,done->
+            try{persist(value.save(item)){done(item.id)}}catch(e:Exception){error(e.localizedMessage?:"Invalid item")}
+        }) }
         return
     }
-    val rows=runCatching{value.filtered(LocalDate.parse(from),LocalDate.parse(to),filterCustomer.ifBlank{null},filterProduct.ifBlank{null},filterMethod.ifBlank{null})}.getOrNull()
+    val rows=runCatching{value.filtered(LocalDate.parse(from),LocalDate.parse(to),filterCustomer.ifBlank{null},filterProduct.ifBlank{null},filterMethod.ifBlank{null})}.getOrNull()?.filter{r->
+        page!="records"||search.isBlank()||r.notes.contains(search,true)||r.number.toString()==search.trim()||value.items.any{it.id in listOf(r.customerId,r.methodId)&&it.name.contains(search,true)}
+    }
     Text(when(page){"records"->tr("السجلات","Records");"reports"->tr("التقارير","Reports");else->tr("نظرة عامة","Overview")},style=MaterialTheme.typography.headlineMedium)
     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
         TextButton(onClick={from=LocalDate.now().toString();to=from}){Text(tr("اليوم","Today"))}
@@ -105,8 +115,24 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             TextButton(onClick={from=value.records.minOfOrNull{it.day}?.toString()?:LocalDate.now().toString();to=value.records.maxOfOrNull{it.day}?.toString()?:LocalDate.now().toString()}){Text(tr("الكل","All time"))}
         }
     }
-    OutlinedTextField(from,{from=it},label={Text(tr("من YYYY-MM-DD","From YYYY-MM-DD"))},singleLine=true,modifier=Modifier.fillMaxWidth())
-    OutlinedTextField(to,{to=it},label={Text(tr("إلى YYYY-MM-DD","To YYYY-MM-DD"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+    if(page=="reports"){
+        var showPrevious by remember{mutableStateOf(false)}
+        OutlinedButton(onClick={showPrevious=!showPrevious},modifier=Modifier.fillMaxWidth()){Text(tr("الفترات السابقة","Previous periods"))}
+        if(showPrevious)Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+            listOf("day" to tr("أول أمس","Two days ago"),"week" to tr("الأسبوع السابق","Previous week"),"month" to tr("الشهر السابق","Previous month"),"year" to tr("السنة السابقة","Previous year")).forEach{(period,label)->
+                TextButton(onClick={val range=ReportPeriods.previous(LocalDate.now(),period);from=range.first.toString();to=range.second.toString();showPrevious=false}){Text(label)}
+            }
+        }
+    }
+    DateField(tr("من","From"),from,{from=it})
+    DateField(tr("إلى","To"),to,{to=it})
+    if(page=="records"){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            TextButton(onClick={runCatching{LocalDate.parse(from).minusDays(1)}.getOrNull()?.let{from=it.toString();to=from}}){Text(tr("اليوم السابق","Previous day"))}
+            TextButton(onClick={runCatching{LocalDate.parse(to).plusDays(1)}.getOrNull()?.let{from=it.toString();to=from}}){Text(tr("اليوم التالي","Next day"))}
+        }
+        OutlinedTextField(search,{search=it},label={Text(tr("بحث في السجلات","Search records"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+    }
     if(page!="home"){
         SelectItem(tr("العميل","Customer"),value.items.filter{it.kind==CatalogKind.CUSTOMER},filterCustomer,{filterCustomer=it},tr("الكل","All"))
         SelectItem(tr("الصنف","Product"),value.items.filter{it.kind==CatalogKind.PRODUCT},filterProduct,{filterProduct=it},tr("الكل","All"))
@@ -184,7 +210,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         TextButton(enabled=!busy,onClick={save(i.copy(archived=!i.archived))}){Text(if(i.archived)tr("استعادة","Restore") else tr("أرشفة","Archive"))}}
     }}}
 }
-@Composable private fun HatchEditor(w:Workspace,old:Hatch?,start:LocalDate,ar:Boolean,busy:Boolean,save:(Hatch,Boolean)->Unit,cancel:()->Unit,error:(String)->Unit){
+@Composable private fun HatchEditor(w:Workspace,old:Hatch?,start:LocalDate,ar:Boolean,busy:Boolean,save:(Hatch,Boolean)->Unit,cancel:()->Unit,error:(String)->Unit,addItem:(CatalogItem,(String)->Unit)->Unit){
     fun tr(a:String,b:String)=if(ar)a else b
     var day by remember(old,start){mutableStateOf((old?.day?:start).toString())}
     var number by remember(old,start){mutableStateOf((old?.number?:w.nextNumber(start)).toString())}
@@ -194,11 +220,13 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var notes by remember(old){mutableStateOf(old?.notes.orEmpty())}
     val amounts=remember(old){mutableStateMapOf<String,String>().apply{old?.consumption?.forEach{(id,n)->put(id,n.toPlainString())}}}
     Text(tr("تسجيل Hatch","Hatch record"),style=MaterialTheme.typography.headlineSmall)
-    OutlinedTextField(day,{day=it;runCatching{LocalDate.parse(it)}.getOrNull()?.let{d->number=if(old?.day==d)old.number.toString() else w.nextNumber(d).toString()}},label={Text("Day (YYYY-MM-DD)")},modifier=Modifier.fillMaxWidth())
+    DateField(tr("التاريخ","Day"),day,{day=it;runCatching{LocalDate.parse(it)}.getOrNull()?.let{d->number=if(old?.day==d)old.number.toString() else w.nextNumber(d).toString()}})
     OutlinedTextField(number,{number=it},label={Text(tr("رقم الهاتش","Hatch No."))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
     SelectItem(tr("العميل","Customer"),w.items.filter{it.kind==CatalogKind.CUSTOMER&&(!it.archived||it.id==customer)},customer,{customer=it},tr("اختر","Choose"))
+    QuickAdd(tr("إضافة عميل","Add customer"),CatalogKind.CUSTOMER,busy,ar,addItem,{customer=it})
     OutlinedTextField(birds,{birds=it},label={Text(tr("عدد الطيور","Flock Size"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
     SelectItem(tr("الطريقة","Method"),w.items.filter{it.kind==CatalogKind.METHOD&&(!it.archived||it.id==method)},method,{method=it},tr("اختر","Choose"))
+    QuickAdd(tr("إضافة طريقة تحصين","Add method"),CatalogKind.METHOD,busy,ar,addItem,{method=it})
     w.items.filter{it.kind==CatalogKind.PRODUCT&&(!it.archived||amounts.containsKey(it.id))}.forEach{i->
         OutlinedTextField(amounts[i.id].orEmpty(),{amounts[i.id]=it},label={Text(i.name+" "+i.unit)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth())
     }
@@ -210,4 +238,22 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     Button(enabled=!busy,onClick={submit(false)},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ","Save Hatch"))}
     Button(enabled=!busy,onClick={submit(true)},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ وإضافة التالي","Save & Add Next Hatch"))}
     TextButton(onClick=cancel){Text(tr("إلغاء","Cancel"))}
+}
+
+@Composable private fun DateField(label:String,value:String,change:(String)->Unit){
+    val ctx=LocalContext.current
+    OutlinedButton(onClick={
+        val d=runCatching{LocalDate.parse(value)}.getOrDefault(LocalDate.now())
+        DatePickerDialog(ctx,{_,y,m,day->change(LocalDate.of(y,m+1,day).toString())},d.year,d.monthValue-1,d.dayOfMonth).show()
+    },modifier=Modifier.fillMaxWidth()){Text(label+": "+value)}
+}
+@Composable private fun QuickAdd(label:String,kind:CatalogKind,busy:Boolean,ar:Boolean,add:(CatalogItem,(String)->Unit)->Unit,selected:(String)->Unit){
+    var open by remember{mutableStateOf(false)}
+    var name by remember{mutableStateOf("")}
+    TextButton(enabled=!busy,onClick={name="";open=true}){Text("+ "+label)}
+    if(open)AlertDialog(onDismissRequest={if(!busy)open=false},title={Text(label)},text={
+        OutlinedTextField(name,{name=it},label={Text(if(ar)"الاسم" else "Name")},singleLine=true)
+    },confirmButton={TextButton(enabled=!busy&&name.isNotBlank(),onClick={
+        add(CatalogItem(Workspace.newId(),kind,name.trim())){id->selected(id);open=false}
+    }){Text(if(ar)"حفظ" else "Save")}},dismissButton={TextButton(enabled=!busy,onClick={open=false}){Text(if(ar)"إلغاء" else "Cancel")}})
 }
