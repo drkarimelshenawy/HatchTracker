@@ -73,13 +73,15 @@ import java.util.UUID
         }
         capturePath=""
     }
-    Text(tr("مرفقات الهاتش","Hatch attachments")+" "+r.number,style=MaterialTheme.typography.titleLarge)
-    Text(tr("الملفات تحفظ محليًا أولًا. حذف المرجع لا يحذف الملف الأصلي.","Files are staged locally first. Removing a reference does not delete the original file."))
-    Button(enabled=!busy&&!running,onClick={picker.launch(arrayOf("image/*","application/pdf"))},modifier=Modifier.fillMaxWidth()){Text(tr("اختيار صور أو PDF","Select images or PDF"))}
+    PageHeading(tr("مرفقات الهاتش","Hatch attachments")+" "+r.number,tr("الصور والملفات المرتبطة بالسجل","Images and documents linked to this record"))
+    Text(tr("الملفات تحفظ محليًا أولًا. حذف المرجع لا يحذف الملف الأصلي.","Files are staged locally first. Removing a reference does not delete the original file."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    Button(enabled=!busy&&!running,onClick={picker.launch(arrayOf("image/*","application/pdf"))},modifier=Modifier.weight(1f),shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp)){Text(tr("صور أو PDF","Images or PDF"))}
     OutlinedButton(enabled=!busy&&!running,onClick={
         try{val dir=File(context.cacheDir,"camera");check(dir.isDirectory||dir.mkdirs());capturePath=UUID.randomUUID().toString()+".jpg";val f=File(dir,capturePath);camera.launch(FileProvider.getUriForFile(context,context.packageName+".files",f))}
         catch(e:Exception){error(e.localizedMessage?:"Camera unavailable")}
-    },modifier=Modifier.fillMaxWidth()){Text(tr("التقاط صورة كاملة","Capture full image"))}
+    },modifier=Modifier.weight(1f),shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp)){Text(tr("التقاط صورة","Capture photo"))}
+    }
     val tree=LocalStore(context).read().attachments.treeUri
     val rows=w.attachments.filter{it.recordId==r.id}
     if(tree!=null)OutlinedButton(enabled=!busy&&!running&&rows.any{it.verifiedTree!=tree},onClick={
@@ -94,8 +96,10 @@ import java.util.UUID
             status=tr("تم التحقق من قراءة الملفات لدى المزود؛ الرفع السحابي غير مؤكد.","Provider readback verified; cloud upload not confirmed.")
         }catch(e:Exception){error(e.localizedMessage?:"Sync pending")}finally{running=false}}
     },modifier=Modifier.fillMaxWidth()){Text(tr("حفظ المرفقات لدى المزود / إعادة المحاولة","Save attachments to provider / retry"))}
-    rows.forEach{a->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-        Text(a.name)
+    SectionTitle(tr("المرفقات","Attachments")+" ("+rows.size+")")
+    if(rows.isEmpty())FormGroup(tr("لا توجد مرفقات","No attachments")){Text(tr("اختر صورًا أو التقط صورة للبدء.","Select files or capture a photo to get started."),style=MaterialTheme.typography.bodySmall)}
+    rows.forEach{a->Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){Column(Modifier.padding(12.dp)){
+        Text(a.name,style=MaterialTheme.typography.titleMedium)
         if(a.notes.isNotBlank())Text(a.notes,style=MaterialTheme.typography.bodySmall)
         TextButton(enabled=!running,onClick={viewing=a}){Text(tr("معاينة المرفق","Preview attachment"))}
         TextButton(enabled=!busy&&!running,onClick={noting=a;note=a.notes}){Text(tr("ملاحظات المرفق","Attachment notes"))}

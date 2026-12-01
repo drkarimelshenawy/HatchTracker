@@ -79,7 +79,7 @@ class VisualDeviceTest{
                     Triple(tr("الإشعارات","Notifications"),tr("إشعارات التطبيق","App notifications"),"notifications"),
                     Triple(tr("التحقق من التحديثات","Check for updates"),tr("الإصدار الحالي","Installed version"),"updates"),
                     Triple(tr("عن التطبيق","About"),"Developed by K.A","about"))
-                sections.forEach{(button,label,name)->tap(button);find(label);shot(prefix+"-"+name);if(name=="customers"){tap(tr("سجل العميل","Customer history"));find("QA Customer");shot(prefix+"-customer-history");back()};back()}
+                sections.forEach{(button,label,name)->tap(button);if(name in listOf("customers","products","methods")){find(tr("إضافة جديد","Add new"));shot(prefix+"-"+name);tap(tr("إضافة جديد","Add new"));find(label);shot(prefix+"-"+name+"-form");back()}else{find(label);shot(prefix+"-"+name)};if(name=="customers"){tap(tr("سجل العميل","Customer history"));find("QA Customer");shot(prefix+"-customer-history");back()};back()}
             }
         }
     }

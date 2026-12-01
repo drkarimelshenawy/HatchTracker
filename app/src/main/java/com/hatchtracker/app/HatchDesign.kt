@@ -114,3 +114,25 @@ internal fun hatchTypography():Typography{
         }
     }
 }
+
+/** Reusable content group, kept flat and readable in both themes. */
+@Composable internal fun FormGroup(title:String,content:@Composable ColumnScope.()->Unit){
+    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            SectionTitle(title)
+            content()
+        }
+    }
+}
+@Composable internal fun DetailLine(label:String,value:String){
+    Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Medium,textAlign=TextAlign.End)
+    }
+}
+@Composable internal fun PageHeading(title:String,subtitle:String){
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        Text(title,style=MaterialTheme.typography.headlineMedium)
+        Text(subtitle,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
