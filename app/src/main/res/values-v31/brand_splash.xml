@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.HatchTracker" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/brand_launcher_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowSplashScreenBackground">@color/brand_launcher_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/brand_launcher_fg</item>
+    </style>
+</resources>

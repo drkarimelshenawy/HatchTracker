@@ -1,0 +1,4 @@
+<resources>
+    <color name="brand_launcher_background">#101418</color>
+    <item name="brand_icon_image" type="drawable">@drawable/hatch_icon_dark</item>
+</resources>

@@ -1,0 +1,335 @@
+package com.hatchtracker.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
+import android.os.LocaleList
+import java.util.Locale
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import java.util.UUID
+
+class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        AppCoreInstallation.refresh(this)
+    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val store = LocalStore(this)
+        SyncWorker.install(this)
+        ScheduledBackup.install(this)
+        setContent {
+            var p by remember { mutableStateOf(store.read()) }
+            var error by remember { mutableStateOf<String?>(null) }
+            fun save(value: Preferences) {
+                try { store.save(value); p = value; SyncWorker.enqueue(this) }
+                catch (e: Exception) { error = e.localizedMessage ?: "Storage error" }
+            }
+            val dark = when(p.appearance) {
+                Appearance.DARK -> true
+                Appearance.LIGHT -> false
+                Appearance.SYSTEM -> isSystemInDarkTheme()
+            }
+            SideEffect {
+                val style = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            val colors = hatchColors(dark)
+            val systemConfig=LocalConfiguration.current
+            val localized=remember(systemConfig,p.arabic){Configuration(systemConfig).apply{setLocales(LocaleList(Locale.forLanguageTag(if(p.arabic)"ar-EG" else "en-US")));setLayoutDirection(locales[0])}}
+            CompositionLocalProvider(LocalConfiguration provides localized,LocalLayoutDirection provides if (p.arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                MaterialTheme(colorScheme = colors, typography=hatchTypography(),shapes=Shapes(small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(22.dp))) {
+                    Surface(Modifier.fillMaxSize(), color = colors.background) {
+                        FoundationScreen(p, ::save, store, { error = it })
+                        error?.let { message ->
+                            AlertDialog(onDismissRequest={error=null}, title={Text(if(p.arabic) "تعذر الحفظ" else "Could not save")},
+                                text={Text(message)}, confirmButton={TextButton(onClick={error=null}) {Text(if(p.arabic) "حسنًا" else "OK")}})
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable private fun FoundationScreen(p: Preferences, save: (Preferences)->Unit, store: LocalStore, error:(String)->Unit) {
+        fun tr(ar: String,en: String) = if(p.arabic) ar else en
+        var page by rememberSaveable { mutableStateOf("home") }
+        var directory by rememberSaveable { mutableStateOf<CatalogKind?>(null) }
+        var workingPage by rememberSaveable { mutableStateOf("home") }
+        val workspaceStore=remember{WorkspaceStore(this)}
+        var pending by rememberSaveable { mutableStateOf<StorageKind?>(null) }
+        val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            val kind = pending
+            pending = null
+            if (uri != null && kind != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    val access = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission && it.isWritePermission }
+                    check(access) { tr("لم يتم منح صلاحية القراءة والكتابة","Read/write permission not granted") }
+                    save(p.withStorage(kind, StorageChoice(StorageTarget.DRIVE, uri.toString())))
+                } catch (e: Exception) { error(e.localizedMessage ?: tr("تعذر اختيار المجلد","Folder selection failed")) }
+            }
+        }
+        fun choose(kind:StorageKind) { pending=kind; picker.launch(null) }
+        BackHandler(enabled = directory != null || page != "home" || (p.completed&&workingPage!="home") || (!p.completed && p.step>0)) {
+            if(directory!=null) directory=null else if(page!="home") page=if(page in listOf("profile","account","about","updates","storage","backup","personalization","notifications"))"settings" else "home" else if(p.completed)workingPage="home" else save(p.copy(step=p.step-1))
+        }
+        var editingWorkspace by remember { mutableStateOf(false) }
+        var addRequested by rememberSaveable{mutableStateOf(false)}
+        val showFab=p.completed&&directory==null&&page=="home"&&!editingWorkspace&&workingPage in listOf("home","records")
+        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        Box(Modifier.weight(1f).fillMaxWidth()){
+        key(page,workingPage,directory,p.completed,p.step){
+        val pageScroll=rememberScrollState()
+        Column(Modifier.fillMaxSize().verticalScroll(pageScroll).wrapContentWidth(Alignment.CenterHorizontally).widthIn(max=760.dp).fillMaxWidth().padding(horizontal=16.dp).padding(top=12.dp,bottom=if(showFab)92.dp else 20.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            val kind=directory
+            if(kind!=null) {
+                TextButton(enabled=!editingWorkspace,onClick={directory=null}) { Text(tr("رجوع","Back")) }
+                WorkspaceUI(workspaceStore,p.arabic,"catalog",kind,{directory=null},error,{editingWorkspace=it},scrollToTop={pageScroll.scrollTo(0)})
+            } else if(!p.completed) {
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                    Text("${p.step+1} / 6")
+                    TextButton(onClick={save(p.copy(completed=true))}) {Text(tr("تخطي الإعداد","Skip setup"))}
+                }
+                LinearProgressIndicator(progress={ (p.step+1)/6f },modifier=Modifier.fillMaxWidth().height(5.dp))
+                when(p.step) {
+                    0 -> { BrandLogo(); PageHeading("HatchTracker",tr("إدارة التحصينات ومتابعة العمليات","Vaccination management & operations tracking")); Text(tr("إدارة السجلات والتقارير في مساحة عمل واحدة.","Manage records and reports in one workspace."),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant); AccountPanel(this@MainActivity,p.arabic,onContinue={save(p.advance())}); }
+                    1 -> { Heading(tr("اختر لغتك","Choose your language"))
+                        Option("العربية",p.arabic){save(p.copy(arabic=true))}
+                        Option("English",!p.arabic){save(p.copy(arabic=false))} }
+                    2 -> { Heading(tr("اختر المظهر","Choose appearance")); AppearanceOptions(p,save) }
+                    3 -> { Heading(tr("تفضيلات التخزين","Storage preferences")); Text(tr("إذا كنت تستخدم التطبيق على هاتف سابق، استعد بياناتك هنا قبل إضافة سجلات جديدة.","Moving from another phone? Restore your data here before adding new records.")); StorageOptions(p,save,::choose); RecoveryPanel(workspaceStore,p.arabic); BackupPanel(workspaceStore,p.arabic) }
+                    4 -> { Heading(tr("جهّز بيئة عملك","Set up your workspace"))
+                        Text(tr("يمكنك إعداد بياناتك الآن أو لاحقًا","Set up your data now or later"))
+                        CatalogLinks(p.arabic){directory=it} }
+                    5 -> { Heading(tr("أنت جاهز!","You're ready!")); Text(tr("ابدأ العمل الآن","Start using HatchTracker"))
+                        OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                            Text(tr("اللغة","Language")+": "+if(p.arabic)"العربية" else "English")
+                            Text(tr("المظهر","Appearance")+": "+when(p.appearance){Appearance.DARK->tr("داكن","Dark");Appearance.LIGHT->tr("فاتح","Light");Appearance.SYSTEM->tr("النظام","System")})
+                            Text("Excel: "+if(p.excel.target==StorageTarget.LOCAL)tr("محلي","Local") else tr("مزود الملفات","Document provider"))
+                            Text(tr("المرفقات","Attachments")+": "+if(p.attachments.target==StorageTarget.LOCAL)tr("محلي","Local") else tr("مزود الملفات","Document provider"))
+                        }}
+                    }
+                }
+                if(p.step!=0)Button(onClick={save(p.advance())},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)) {
+                    Text(when(p.step){0->tr("ابدأ الآن","Get started");5->tr("الدخول إلى التطبيق","Open application");else->tr("التالي","Next")})
+                }
+                if(p.step>0) TextButton(onClick={save(p.copy(step=p.step-1))}){Text(tr("السابق","Previous"))}
+                if(p.step in 1..4) TextButton(onClick={save(p.advance())}){Text(tr("تخطي هذه الخطوة","Skip this step"))}
+            } else {
+                when(page) {
+                    "settings" -> {
+                        HatchHeader(tr("الإعدادات","Settings"),tr("إدارة التطبيق وتفضيلاته","App preferences and management"))
+                        SettingsGroup(tr("الحساب والهوية المهنية","Account & professional identity")){
+                            SettingsRow(tr("الحساب وتسجيل الدخول","Account & sign-in"),R.drawable.ht_person){page="account"}
+                            HatchDivider()
+                            SettingsRow(tr("الملف التعريفي المهني","Professional profile"),R.drawable.ht_person){page="profile"}
+                        }
+                        SettingsGroup(tr("الإدارة","Management")){
+                            SettingsRow(tr("العملاء","Customers"),R.drawable.ht_people){directory=CatalogKind.CUSTOMER}
+                            HatchDivider()
+                            SettingsRow(tr("الأصناف والتحصينات","Products"),R.drawable.ht_box){directory=CatalogKind.PRODUCT}
+                            HatchDivider()
+                            SettingsRow(tr("طرق التحصين","Methods"),R.drawable.ht_layers){directory=CatalogKind.METHOD}
+                        }
+                        SettingsGroup(tr("التفضيلات","Preferences")){
+                            SettingsRow(tr("البيانات والتخزين","Data & storage"),R.drawable.ht_storage){page="storage"}
+                            HatchDivider()
+                            SettingsRow(tr("النسخ الاحتياطي والاستعادة","Backup & restore"),R.drawable.ht_refresh){page="backup"}
+                            HatchDivider()
+                            SettingsRow(tr("اللغة والمظهر والتقارير","Language, appearance & reports"),R.drawable.nav_settings){page="personalization"}
+                        }
+                        SettingsGroup(tr("التطبيق","Application")){
+                            SettingsRow(tr("الإشعارات","Notifications"),R.drawable.ht_bell){page="notifications"}
+                            HatchDivider()
+                            SettingsRow(tr("التحقق من التحديثات","Check for updates"),R.drawable.ht_refresh){page="updates"}
+                            HatchDivider()
+                            SettingsRow(tr("عن التطبيق","About"),R.drawable.ht_info){page="about"}
+                            HatchDivider()
+                            SettingsRow(tr("إعادة الجولة التعريفية","Show introduction again"),R.drawable.ht_play){save(p.copy(completed=false,step=0));page="home"}
+                        }
+                    }
+                    "account" -> {
+                        PageHeading(tr("الحساب","Account"),tr("اختر طريقة الدخول إلى مساحة عملك","Choose how to access your workspace"))
+                        AccountPanel(this@MainActivity,p.arabic,onContinue={page="settings"})
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    "storage" -> {
+                        PageHeading(tr("البيانات والتخزين","Data & storage"),tr("إدارة الملفات والنسخ والاستعادة","Manage files, backups and recovery"))
+                        Text(tr("تُحفظ بيانات العمل محليًا دائمًا. اختر مجلداتك للمزامنة والاستعادة؛ تسجيل Google لا يربط الملفات تلقائيًا.","Your workspace is always saved locally. Choose folders for sync and recovery; Google sign-in does not automatically link files."),style=MaterialTheme.typography.bodySmall)
+                        StorageOptions(p,save,::choose)
+                        WorkbookSettings(workspaceStore,p.arabic)
+                        SettingsGroup(tr("استعادة البيانات","Recover data")){SettingsRow(tr("النسخ الاحتياطي والاستعادة","Backup & restore"),R.drawable.ht_refresh){page="backup"}}
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    "backup" -> {
+                        PageHeading(tr("النسخ الاحتياطي والاستعادة","Backup & restore"),tr("انقل بياناتك أو احتفظ بنسخة كاملة","Move your data or keep a complete copy"))
+                        BackupPanel(workspaceStore,p.arabic)
+                        ScheduledBackupPanel(p.arabic)
+                        RecoveryPanel(workspaceStore,p.arabic)
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    "personalization" -> {
+                        PageHeading(tr("التخصيص","Personalization"),tr("اضبط تجربة الاستخدام كما تفضل","Make the app work your way"))
+                        FormGroup(tr("اللغة","Language")){
+                            Option("العربية",p.arabic){save(p.copy(arabic=true))}
+                            Option("English",!p.arabic){save(p.copy(arabic=false))}
+                        }
+                        FormGroup(tr("المظهر","Appearance")){AppearanceOptions(p,save)}
+                        ReportPreferencesPanel(p.arabic)
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    "notifications" -> {
+                        PageHeading(tr("الإشعارات","Notifications"),tr("تحكم في رسائل التطبيق","Manage app messages"))
+                        FormGroup(tr("إعدادات الإشعارات","Notification settings")){AppCoreNotificationSettings(p.arabic)}
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    "profile" -> {
+                        ProfilePanel(workspaceStore,p.arabic,error)
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    "about" -> {
+                        BrandLogo()
+                        Heading("HatchTracker")
+                        FormGroup(tr("معلومات التطبيق","Application information")){
+                            DetailLine(tr("الإصدار","Version"),BuildConfig.VERSION_NAME)
+                            Text(tr("إدارة التحصينات ومتابعة العمليات والسجلات والتقارير.","Vaccination management, operations tracking, records and reports."))
+                        }
+                        FormGroup(tr("الخصوصية والدعم","Privacy & support")){
+                            listOf(tr("الموقع الرسمي","Official website") to "https://hatchtracker.pages.dev/",tr("سياسة الخصوصية","Privacy policy") to "https://github.com/drkarimelshenawy/HatchTracker/blob/feat/initial-foundation/docs/PRIVACY.md",tr("شروط الاستخدام","Terms of service") to "https://hatchtracker.pages.dev/terms").forEach{(label,url)->TextButton(onClick={try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(e:Exception){error(tr("تعذر فتح الرابط","Could not open link"))}}){Text(label)}}
+                        }
+                        FormGroup(tr("التطوير","Development")){Text("Developed by K.A");BrandLogo(developer=true)}
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    "updates" -> {
+                        PageHeading(tr("التحقق من التحديثات","Check for updates"),tr("تحديث آمن عند توفر إصدار معتمد","Safe updates when approved releases are available"))
+                        FormGroup(tr("الإصدار","Version")){
+                            DetailLine(tr("الإصدار الحالي","Installed version"),BuildConfig.VERSION_NAME)
+                            AppCoreUpdatePanel(p.arabic)
+                        }
+                        TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
+                    }
+                    else -> {
+                        MaintenanceBanner(p.arabic)
+                        BulletinBanner(p.arabic)
+                        WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error,{editingWorkspace=it},{workingPage=it},addRequested,{addRequested=false},scrollToTop={pageScroll.scrollTo(0)})
+
+                    }
+                }
+            }
+        }
+        }
+        if(showFab)FloatingActionButton(onClick={addRequested=true},modifier=Modifier.align(Alignment.BottomEnd).padding(end=18.dp,bottom=16.dp).size(58.dp),shape=CircleShape,containerColor=MaterialTheme.colorScheme.primary,contentColor=MaterialTheme.colorScheme.onPrimary){Icon(painterResource(R.drawable.ht_add),tr("تسجيل Hatch جديد","New hatch"),Modifier.size(30.dp))}
+        }
+        if(p.completed&&directory==null&&page in listOf("home","settings")&&!editingWorkspace){
+            NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp) {
+                listOf("home" to tr("الرئيسية","Home"),"records" to tr("السجلات","Records"),"reports" to tr("التقارير","Reports"),"settings" to tr("الإعدادات","Settings")).forEach{(key,label)->
+                    NavigationBarItem(selected=(if(page=="settings")"settings" else workingPage)==key,onClick={addRequested=false;if(key=="settings")page="settings" else {page="home";workingPage=key}},colors=NavigationBarItemDefaults.colors(selectedIconColor=MaterialTheme.colorScheme.primary,selectedTextColor=MaterialTheme.colorScheme.primary,indicatorColor=MaterialTheme.colorScheme.primaryContainer,unselectedIconColor=MaterialTheme.colorScheme.onSurfaceVariant,unselectedTextColor=MaterialTheme.colorScheme.onSurfaceVariant),icon={Icon(painterResource(when(key){"home"->R.drawable.nav_home;"records"->R.drawable.nav_records;"reports"->R.drawable.nav_reports;else->R.drawable.nav_settings}),contentDescription=null,modifier=Modifier.size(24.dp))},label={Text(label,maxLines=1,style=MaterialTheme.typography.labelSmall)})
+                }
+            }
+        }
+        }
+    }
+}
+
+@Composable private fun Heading(value:String) { Text(value,style=MaterialTheme.typography.headlineMedium) }
+@Composable private fun LinkRow(value:String, action:()->Unit) {
+    OutlinedButton(onClick=action,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)){
+        Text(value,modifier=Modifier.weight(1f));Text("›")
+    }
+}
+@Composable private fun Option(value:String, selected:Boolean, action:()->Unit) {
+    Surface(onClick=action,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),color=if(selected)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant){
+        Row(Modifier.heightIn(min=50.dp).padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+            Text(value,modifier=Modifier.weight(1f),color=if(selected)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+            RadioButton(selected=selected,onClick=null)
+        }
+    }
+}
+@Composable private fun AppearanceOptions(p:Preferences,save:(Preferences)->Unit) {
+    val labels=if(p.arabic) listOf("اتباع إعدادات الجهاز","فاتح","داكن") else listOf("System","Light","Dark")
+    Appearance.entries.forEachIndexed { i,a -> Option(labels[i],p.appearance==a){save(p.copy(appearance=a))} }
+}
+@Composable private fun StorageOptions(p:Preferences,save:(Preferences)->Unit,choose:(StorageKind)->Unit) {
+    fun tr(a:String,b:String)=if(p.arabic)a else b
+    StorageKind.entries.forEach { kind ->
+        val s=if(kind==StorageKind.EXCEL)p.excel else p.attachments
+        FormGroup(if(kind==StorageKind.EXCEL)tr("ملفات Excel","Excel files") else tr("الصور والمرفقات","Photos and attachments")) {
+                Option(tr("محلي","Local"),s.target==StorageTarget.LOCAL){save(p.withStorage(kind,StorageChoice()))}
+                Option(tr("مجلد Google Drive / مزود الملفات","Google Drive / document provider"),s.target==StorageTarget.DRIVE){choose(kind)}
+                if(s.target==StorageTarget.DRIVE) {
+                    val authority=runCatching{Uri.parse(s.treeUri.orEmpty()).authority}.getOrNull()
+                    Text(if(authority=="com.google.android.apps.docs.storage")"Google Drive" else tr("مزود ملفات Android","Android document provider"),style=MaterialTheme.typography.bodySmall)
+                    Text(tr("تم حفظ اختيار المجلد؛ المزامنة السحابية غير مؤكدة.","Folder selected; cloud sync is not confirmed."),style=MaterialTheme.typography.bodySmall)
+                }
+        }
+    }
+}
+private fun directoryLabel(kind:DirectoryKind,arabic:Boolean)=when(kind){
+    DirectoryKind.CLIENTS->if(arabic)"إدارة العملاء" else "Clients"
+    DirectoryKind.MEDICINES->if(arabic)"إدارة الأدوية" else "Medicines"
+    DirectoryKind.VACCINES->if(arabic)"إدارة التحصينات" else "Vaccinations"
+}
+@Composable private fun DirectoryLinks(arabic:Boolean,open:(DirectoryKind)->Unit){
+    DirectoryKind.entries.forEach { kind->LinkRow(directoryLabel(kind,arabic)){open(kind)} }
+}
+@Composable private fun DirectoryScreen(kind:DirectoryKind,arabic:Boolean,store:LocalStore,error:(String)->Unit){
+    fun tr(a:String,b:String)=if(arabic)a else b
+    val loaded=remember(kind){runCatching{store.entries(kind)}}
+    var items by remember(kind){mutableStateOf(loaded.getOrDefault(emptyList()))}
+    var input by remember(kind){mutableStateOf("")}
+    var editing by remember(kind){mutableStateOf<String?>(null)}
+    var deleting by remember(kind){mutableStateOf<DirectoryEntry?>(null)}
+    fun persist(next:List<DirectoryEntry>){
+        try {store.saveEntries(kind,next);items=next;input="";editing=null}
+        catch(e:Exception){error(e.localizedMessage ?: "Write failed")}
+    }
+    Heading(directoryLabel(kind,arabic))
+    if(loaded.isFailure){Text(tr("تعذر قراءة السجل؛ الكتابة معطلة لحماية البيانات.","Read failed; editing disabled to protect data."));return}
+    OutlinedTextField(value=input,onValueChange={input=it},label={Text(tr("الاسم","Name"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+    Button(enabled=input.isNotBlank(),onClick={
+        val id=editing
+        val name=input.trim()
+        if(name.isNotEmpty()) persist(if(id==null)items+DirectoryEntry(UUID.randomUUID().toString(),name) else items.map{if(it.id==id)it.copy(name=name) else it})
+    },modifier=Modifier.fillMaxWidth()){Text(if(editing==null)tr("إضافة","Add") else tr("حفظ","Save"))}
+    if(editing!=null)TextButton(onClick={editing=null;input=""}){Text(tr("إلغاء","Cancel"))}
+    items.forEach { item->
+        OutlinedCard(Modifier.fillMaxWidth()){
+            Column(Modifier.padding(12.dp)){
+                Text(item.name)
+                Row {TextButton(onClick={editing=item.id;input=item.name}){Text(tr("تعديل","Edit"))}
+                    TextButton(onClick={deleting=item}){Text(tr("حذف","Delete"))}}
+            }
+        }
+    }
+    deleting?.let{item->AlertDialog(onDismissRequest={deleting=null},title={Text(tr("حذف السجل؟","Delete entry?"))},text={Text(item.name)},
+        confirmButton={TextButton(onClick={persist(items.filterNot{it.id==item.id});deleting=null}){Text(tr("حذف","Delete"))}},
+        dismissButton={TextButton(onClick={deleting=null}){Text(tr("إلغاء","Cancel"))}})}
+}
