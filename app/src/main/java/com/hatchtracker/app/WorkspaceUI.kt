@@ -55,7 +55,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         if(busy)return
         val expected=w?:return
         busy=true
-        scope.launch{try{withContext(Dispatchers.IO){store.replace(expected,value)};w=value;after()}catch(e:Exception){error(e.localizedMessage?:"Write failed")}finally{busy=false}}
+        scope.launch{try{w=withContext(Dispatchers.IO){store.replace(expected,value);store.read()};after()}catch(e:Exception){error(e.localizedMessage?:"Write failed")}finally{busy=false}}
     }
     val value=w
     if(value==null){Text(if(loadError)tr("تعذر قراءة البيانات؛ لم يتم تعديلها.","Could not read data; no changes made.") else tr("جارٍ القراءة","Loading"));return}

@@ -43,7 +43,10 @@ import java.util.UUID
                         val current=store.appendAttachment(a)
                         val accepted=current.attachments.any{it.id==a.id}
                         // Only discard the newly staged, unreferenced duplicate, never an existing file.
-                        if(!accepted)engine.file(a).delete()
+                        if(!accepted){
+                            val existing=current.attachments.first{it.recordId==a.recordId&&it.sha256==a.sha256&&it.size==a.size}
+                            engine.retainDuplicate(existing,a)
+                        }
                         current to accepted
                     }
                     reload(result.first)

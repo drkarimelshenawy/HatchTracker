@@ -40,6 +40,22 @@ class AttachmentStore(private val context:Context) {
         }catch(e:Exception){f.delete();throw e}
     }
     fun verified(a:Attachment):File=file(a).also{check(it.isFile&&it.length()==a.size&&hash(it)==a.sha256){"Local attachment integrity failed"}}
+    /** A duplicate selection can also restore an exact missing local copy. */
+    fun retainDuplicate(existing:Attachment,staged:Attachment)=synchronized(lock){
+        require(existing.sha256==staged.sha256&&existing.size==staged.size)
+        val source=verified(staged)
+        val target=file(existing)
+        if(!target.exists()){
+            val atomic=android.util.AtomicFile(target)
+            val out=atomic.startWrite()
+            try{source.inputStream().use{it.copyTo(out)};atomic.finishWrite(out)}
+            catch(e:Exception){atomic.failWrite(out);throw e}
+        }
+        verified(existing)
+        // Do not remove the only recoverable copy if an integrity check failed.
+        source.delete()
+        Unit
+    }
     fun recover(a:Attachment,tree:Uri):Attachment=synchronized(lock){
         val target=file(a)
         if(target.exists()){verified(a);return@synchronized a}

@@ -53,6 +53,25 @@ class MasterWorkbook(private val context:Context) {
     private fun requireSelection(selection:StorageChoice){
         check(LocalStore(context).read().excel==selection){"Excel destination changed; old file retained"}
     }
+    /** Explicitly abandon an unresolved provider binding only after archiving its journal locally.
+     * The external document is untouched. A newly selected folder can be bound independently. */
+    fun archivePendingAndDetach():Unit=synchronized(lock){
+        val uri=bound()?:throw IOException("No linked workbook")
+        val hash=prefs.getString("pendingHash",null)?:throw IOException("No pending write")
+        val target=get(pending)?:throw IOException("Pending workbook missing")
+        val before=get(expected)?:throw IOException("Expected workbook missing")
+        check(digest(target)==hash){"Pending workbook integrity failure"}
+        val archive=File(directory,"detached-"+java.util.UUID.randomUUID())
+        check(archive.mkdir()){"Cannot prepare local recovery archive"}
+        val archivedTarget=AtomicFile(File(archive,"pending.xlsx"))
+        val archivedBefore=AtomicFile(File(archive,"previous.xlsx"))
+        val metadata=AtomicFile(File(archive,"binding.json"))
+        val json=org.json.JSONObject().put("uri",uri).put("pendingSha256",hash).put("previousSha256",digest(before))
+            .put("selection",prefs.getString("selection","").orEmpty()).toString().toByteArray(Charsets.UTF_8)
+        atomic(archivedTarget,target);atomic(archivedBefore,before);atomic(metadata,json)
+        check(get(archivedTarget)?.contentEquals(target)==true&&get(archivedBefore)?.contentEquals(before)==true&&get(metadata)?.contentEquals(json)==true){"Recovery archive verification failed"}
+        check(prefs.edit().remove("uri").remove("selection").remove("pendingHash").commit()){"Cannot detach binding"}
+    }
     fun materialize(workspace:Workspace):ByteArray=synchronized(lock){
         requireCurrent(workspace)
         val bytes=Workbook.make(workspace)
