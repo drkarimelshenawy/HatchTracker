@@ -63,7 +63,9 @@ class VisualDeviceTest{
                     tap(when(i){0->tr("ابدأ الآن","Get started");5->tr("الدخول إلى التطبيق","Open application");else->tr("التالي","Next")})
                 }
                 find(tr("نظرة عامة","Overview"));shot(prefix+"-home")
-                tap(tr("تسجيل Hatch جديد","New hatch"));find(tr("رقم الهاتش","Hatch No."));shot(prefix+"-hatch-form");back()
+                val fab=By.desc(tr("تسجيل Hatch جديد","New hatch"))
+                assertTrue("Home floating add missing",device.wait(Until.hasObject(fab),5000))
+                device.findObject(fab).click();find(tr("رقم الهاتش","Hatch No."));shot(prefix+"-hatch-form");back()
                 tap(tr("السجلات","Records"));find(tr("بحث في السجلات","Search records"));shot(prefix+"-records");tap(tr("التفاصيل","Details"));find("QA Customer");shot(prefix+"-record-detail");tap(tr("المرفقات","Attachments"));find(tr("مرفقات الهاتش","Hatch attachments"));shot(prefix+"-attachments");back();back()
                 tap(tr("التقارير","Reports"));find(tr("تخصيص التقرير","Report options"));shot(prefix+"-reports")
                 tap(tr("الإعدادات","Settings"));find(tr("الهوية المهنية","Professional identity"));shot(prefix+"-settings")

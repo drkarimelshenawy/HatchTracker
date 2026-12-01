@@ -52,7 +52,7 @@ internal fun hatchTypography():Typography{
     Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
         if(asset!=0)Image(painterResource(asset),null,Modifier.size(46.dp))
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
-            Row{Text("Hatch",fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge);Text("Tracker",fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.primary)}
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr){Row{Text("Hatch",fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge);Text("Tracker",fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.primary)}}
             Text(title,style=MaterialTheme.typography.titleMedium)
             Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -66,9 +66,17 @@ internal fun hatchTypography():Typography{
     }
 }
 @Composable internal fun SummaryTiles(birds:Pair<String,String>,hatches:Pair<String,String>,customers:Pair<String,String>,days:Pair<String,String>){
-    Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){MetricTile(birds,R.drawable.ht_bird,Modifier.weight(1f));MetricTile(hatches,R.drawable.ht_egg,Modifier.weight(1f))}
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){MetricTile(customers,R.drawable.ht_people,Modifier.weight(1f));MetricTile(days,R.drawable.ht_calendar,Modifier.weight(1f))}
+    BoxWithConstraints(Modifier.fillMaxWidth()){
+        val single=maxWidth<280.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.4f
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            if(single){
+                MetricTile(birds,R.drawable.ht_bird,Modifier.fillMaxWidth());MetricTile(hatches,R.drawable.ht_egg,Modifier.fillMaxWidth())
+                MetricTile(customers,R.drawable.ht_people,Modifier.fillMaxWidth());MetricTile(days,R.drawable.ht_calendar,Modifier.fillMaxWidth())
+            }else{
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){MetricTile(birds,R.drawable.ht_bird,Modifier.weight(1f));MetricTile(hatches,R.drawable.ht_egg,Modifier.weight(1f))}
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){MetricTile(customers,R.drawable.ht_people,Modifier.weight(1f));MetricTile(days,R.drawable.ht_calendar,Modifier.weight(1f))}
+            }
+        }
     }
 }
 @Composable private fun MetricTile(data:Pair<String,String>,icon:Int,modifier:Modifier){

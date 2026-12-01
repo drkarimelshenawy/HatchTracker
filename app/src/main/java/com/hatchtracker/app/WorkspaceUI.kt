@@ -184,21 +184,24 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         OutlinedTextField(search,{search=it},placeholder={Text(tr("بحث في السجلات","Search records"))},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),leadingIcon={Icon(painterResource(R.drawable.ht_search),null,Modifier.size(21.dp))})
     }
     if(page!="home"){
-        var filters by rememberSaveable{mutableStateOf(false)}
-        val count=listOf(filterCustomer,filterProduct,filterMethod).count{it.isNotBlank()}
-        Card(onClick={filters=!filters},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
-            Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                Icon(painterResource(R.drawable.nav_settings),null,Modifier.size(20.dp),tint=MaterialTheme.colorScheme.primary)
-                Text(tr("الفلاتر","Filters")+(if(count>0)" · "+count else ""),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-                Text(if(filters)"−" else "+",style=MaterialTheme.typography.titleLarge)
+        val all=tr("الكل","All")
+        val selections=listOf(
+            Triple(tr("العميل","Customer"),CatalogKind.CUSTOMER,filterCustomer),
+            Triple(tr("الصنف","Product"),CatalogKind.PRODUCT,filterProduct),
+            Triple(tr("الطريقة","Method"),CatalogKind.METHOD,filterMethod)
+        )
+        @Composable fun filter(index:Int,modifier:Modifier){
+            val (label,k,selected)=selections[index]
+            CompactFilter(label,value.items.filter{it.kind==k},selected,all,modifier){id->
+                when(k){CatalogKind.CUSTOMER->filterCustomer=id;CatalogKind.PRODUCT->filterProduct=id;CatalogKind.METHOD->filterMethod=id}
             }
         }
-        if(filters){
-            SelectItem(tr("العميل","Customer"),value.items.filter{it.kind==CatalogKind.CUSTOMER},filterCustomer,{filterCustomer=it},tr("الكل","All"))
-            SelectItem(tr("الصنف","Product"),value.items.filter{it.kind==CatalogKind.PRODUCT},filterProduct,{filterProduct=it},tr("الكل","All"))
-            SelectItem(tr("الطريقة","Method"),value.items.filter{it.kind==CatalogKind.METHOD},filterMethod,{filterMethod=it},tr("الكل","All"))
-            if(count>0)TextButton(onClick={filterCustomer="";filterProduct="";filterMethod=""}){Text(tr("مسح الفلاتر","Clear filters"))}
+        BoxWithConstraints(Modifier.fillMaxWidth()){
+            if(maxWidth<300.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f){
+                Column(verticalArrangement=Arrangement.spacedBy(6.dp)){repeat(3){filter(it,Modifier.fillMaxWidth())}}
+            }else Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){repeat(3){filter(it,Modifier.weight(1f))}}
         }
+        if(listOf(filterCustomer,filterProduct,filterMethod).any{it.isNotBlank()})TextButton(onClick={filterCustomer="";filterProduct="";filterMethod=""}){Text(tr("مسح الفلاتر","Clear filters"))}
     }
     if(rows==null){Text(tr("تحقق من الفترة","Check date range"),color=MaterialTheme.colorScheme.error);return}
     val totals=value.summarize(rows)
@@ -213,7 +216,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         DashboardStorageStatus(ar)
     }
     var showTotals by rememberSaveable(page){mutableStateOf(false)}
-    if(page!="records"){
+    run {
         Card(modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
             Column(Modifier.padding(12.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
@@ -291,12 +294,22 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     if(page=="reports"){
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){Column(Modifier.padding(12.dp)){
             SectionTitle(tr("تخصيص التقرير","Report options"))
-            ReportToggle(tr("الملف المهني","Professional identity"),options.identity){options=options.copy(identity=it)}
-            ReportToggle(tr("تقرير تفصيلي","Detailed report"),options.detailed){options=options.copy(detailed=it)}
-            ReportToggle(tr("الملاحظات","Notes"),options.notes){options=options.copy(notes=it)}
-            ReportToggle(tr("مراجع المرفقات","Attachment references"),options.attachmentReferences){options=options.copy(attachmentReferences=it)}
-            ReportToggle(tr("شعار الشركة (إن وجد)","Company logo (if set)"),options.companyLogo){options=options.copy(companyLogo=it)}
-            ReportToggle(tr("الصور داخل PDF","Photos in PDF"),options.photos){options=options.copy(photos=it)}
+            BoxWithConstraints(Modifier.fillMaxWidth()){
+                @Composable fun first(){
+                    ReportToggle(tr("الملف المهني","Professional identity"),options.identity){options=options.copy(identity=it)}
+                    ReportToggle(tr("تقرير تفصيلي","Detailed report"),options.detailed){options=options.copy(detailed=it)}
+                    ReportToggle(tr("الملاحظات","Notes"),options.notes){options=options.copy(notes=it)}
+                }
+                @Composable fun second(){
+                    ReportToggle(tr("مراجع المرفقات","Attachment references"),options.attachmentReferences){options=options.copy(attachmentReferences=it)}
+                    ReportToggle(tr("شعار الشركة (إن وجد)","Company logo (if set)"),options.companyLogo){options=options.copy(companyLogo=it)}
+                    ReportToggle(tr("الصور داخل PDF","Photos in PDF"),options.photos){options=options.copy(photos=it)}
+                }
+                if(maxWidth>=320.dp&&androidx.compose.ui.platform.LocalDensity.current.fontScale<=1.15f)Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                    Column(Modifier.weight(1f)){first()}
+                    Column(Modifier.weight(1f)){second()}
+                }else Column{first();second()}
+            }
         }}
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
         Button(enabled=!busy,onClick={busy=true;scope.launch{try{exportBytes=withContext(Dispatchers.Default){Workbook.make(value,rows,true,options,from+" — "+to,ReportMedia.logo(context,value,options))};export.launch("HatchTracker-Report-"+from+"-"+to+".xlsx")}catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("تصدير Excel","Export Excel"))}
@@ -317,6 +330,24 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     deleting?.let{r->AlertDialog(onDismissRequest={deleting=null},title={Text(tr("حذف السجل؟","Delete record?"))},text={Text(r.day.toString()+" · Hatch "+r.number)},confirmButton={TextButton(enabled=!busy,onClick={persist(value.copy(records=value.records.filterNot{it.id==r.id},attachments=value.attachments.filterNot{it.recordId==r.id})){deleting=null}}){Text(tr("حذف","Delete"))}},dismissButton={TextButton(onClick={deleting=null}){Text(tr("إلغاء","Cancel"))}})}
 }
 
+@Composable private fun CompactFilter(label:String,items:List<CatalogItem>,selected:String,empty:String,modifier:Modifier,change:(String)->Unit){
+    var open by remember{mutableStateOf(false)}
+    Box(modifier){
+        Card(onClick={open=true},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+            Column(Modifier.padding(horizontal=10.dp,vertical=9.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Text(label,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text(items.find{it.id==selected}?.name?:empty,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.SemiBold)
+                    Text("▾",color=MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+        DropdownMenu(expanded=open,onDismissRequest={open=false}){
+            DropdownMenuItem(text={Text(empty)},onClick={change("");open=false})
+            items.forEach{i->DropdownMenuItem(text={Text(i.name)},onClick={change(i.id);open=false})}
+        }
+    }
+}
 @Composable private fun SelectItem(label:String,items:List<CatalogItem>,selected:String,change:(String)->Unit,empty:String){
     var open by remember{mutableStateOf(false)}
     Box{OutlinedButton(onClick={open=true},modifier=Modifier.fillMaxWidth()){Text(label+": "+(items.find{it.id==selected}?.name?:empty))}
@@ -423,4 +454,4 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     }){Text(if(ar)"حفظ" else "Save")}},dismissButton={TextButton(enabled=!busy,onClick={open=false}){Text(if(ar)"إلغاء" else "Cancel")}})
 }
 
-@Composable private fun ReportToggle(label:String,checked:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(checked=checked,onCheckedChange=change);Text(label)}}
+@Composable private fun ReportToggle(label:String,checked:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Checkbox(checked=checked,onCheckedChange=change);Text(label,style=MaterialTheme.typography.bodySmall,modifier=Modifier.weight(1f))}}
