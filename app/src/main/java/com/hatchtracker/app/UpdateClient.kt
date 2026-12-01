@@ -19,7 +19,7 @@ import java.util.UUID
 /** Read-only public v2 release client. No credentials, device identifiers or business data transmitted. */
 class UpdateClient(private val context:Context){
     companion object { private val downloadLock=Mutex() }
-    val channel=if(BuildConfig.APPCORE_PILOT)"pilot" else "production"
+    val channel=AppCoreContract.CHANNEL
     private val endpoint="https://firestore.googleapis.com/v1/projects/appcore-2026/databases/(default)/documents/simpleReleases/hatchtracker_android_"+channel
     data class Published(val release:AppCoreContract.Release,val revision:Long,val version:String,val notes:String)
     private fun connection(url:URL)= (url.openConnection() as HttpURLConnection).apply{
@@ -27,7 +27,7 @@ class UpdateClient(private val context:Context){
         setRequestProperty("Cache-Control","no-cache")
     }
     fun check():Published?{
-        check(AppCoreInstallation.configured()){"AppCore pilot is not configured for this build"}
+        check(AppCoreInstallation.configured()){"Update service is not configured"}
         val c=connection(URL(endpoint))
         try{
             val code=c.responseCode
@@ -46,6 +46,8 @@ class UpdateClient(private val context:Context){
             val revision=int("revision");val version=str("versionName")
             require(revision>0&&version.isNotBlank()&&version.length<=50&&r.versionCode in 1..2100000000L&&r.size in 1..104857600L)
             require(r.schemaVersion==2&&r.projectId==AppCoreContract.PROJECT&&r.platform==AppCoreContract.PLATFORM&&r.channel==channel&&r.state=="published")
+            require(str("mode")=="optional"&&int("minimumVersion")==0L&&r.availableAt==0L&&int("mandatoryAt")==0L){"Unsupported update policy"}
+            require(r.signerSha256.equals("cb4fb170917ad565b33be0ebda9f7f97e2c21e59745739eba86253f6eff91c84",true)){"Unapproved signing identity"}
             return Published(r,revision,version,str("notes").take(2000))
         }finally{c.disconnect()}
     }
