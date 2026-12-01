@@ -12,17 +12,14 @@ for asset in ka_light ka_dark hatch_logo_light hatch_logo_dark hatch_icon_light 
 done
 test -f app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
 export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
-PILOT=()
-if [[ "${HATCH_APPCORE_PILOT:-0}" == "1" ]]; then
-  test -s app/google-services.json || { echo "HatchTracker Firebase config required"; exit 1; }
-  PILOT+=(-PhatchtrackerAppCorePilot=true)
+# ONE SHOT: the official release must never silently become a local-only APK.
+# Preserve the existing Gradle property names for compatibility.
+if [[ "${HATCH_APPCORE_PILOT:-1}" != "1" || "${HATCH_ACCOUNTS_REGISTRY:-1}" != "1" ]]; then
+  echo "Official HatchTracker release requires AppCore and Registered Accounts enabled." >&2
+  exit 1
 fi
-if [[ "${HATCH_ACCOUNTS_REGISTRY:-}" == "0" ]]; then
-  PILOT+=(-PhatchtrackerAccountsRegistry=false)
-elif [[ "${HATCH_ACCOUNTS_REGISTRY:-}" == "1" ]]; then
-  test "${HATCH_APPCORE_PILOT:-0}" == "1" || { echo "Account registry requires AppCore pilot"; exit 1; }
-  PILOT+=(-PhatchtrackerAccountsRegistry=true)
-fi
+test -s app/google-services.json || { echo "Official HatchTracker Firebase config required at app/google-services.json" >&2; exit 1; }
+PILOT=(-PhatchtrackerAppCorePilot=true -PhatchtrackerAccountsRegistry=true)
 gradle --no-daemon "${PILOT[@]}" -Pandroid.aapt2FromMavenOverride="$(command -v aapt2)" :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
 APK="app/build/outputs/apk/release/app-release-unsigned.apk"
 TOOLS="$(dirname "$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -1)")"
@@ -39,9 +36,13 @@ test -n "$ACTUAL" && test "$ACTUAL" = "$EXPECTED"
 test "$ACTUAL" = "cb4fb170917ad565b33be0ebda9f7f97e2c21e59745739eba86253f6eff91c84"
 SHA1="$(sed -n 's/^Signer #1 certificate SHA-1 digest: //p' "$WORK/signer.txt" | head -1)"
 test "$SHA1" = "ad11b9fc631a81cf95695aa8e6453876c7132060"
-"$TOOLS/aapt" dump badging "$WORK/signed.apk" | grep "^package: name='com.hatchtracker.app'"
+BADGING="$("$TOOLS/aapt" dump badging "$WORK/signed.apk")"
+grep -F "package: name='com.hatchtracker.app' versionCode='1' versionName='1.0.0'" <<< "$BADGING"
+"$TOOLS/zipalign" -c -p 4 "$WORK/signed.apk"
+git rev-parse HEAD > "$WORK/source-commit.txt"
 cp "$WORK/signed.apk" "$OUT/HatchTracker-1.0.0-signed.apk"
 cp "$WORK/signer.txt" "$OUT/HatchTracker-1.0.0-signer.txt"
 (cd "$OUT" && sha256sum HatchTracker-1.0.0-signed.apk > HatchTracker-1.0.0.sha256)
-echo "Signed APK prepared locally. Device acceptance and AppCore approval are separate."
-if [[ "${HATCH_APPCORE_PILOT:-0}" != "1" ]]; then echo "Local-only build: AppCore disabled."; else echo "Isolated AppCore pilot build: no production distribution."; fi
+cp "$WORK/source-commit.txt" "$OUT/HatchTracker-1.0.0-source-commit.txt"
+echo "Official connected HatchTracker 1.0.0 APK prepared locally."
+echo "Use this same signed APK for device acceptance. Do not distribute until privacy policy, live AppCore rules and acceptance are verified."
