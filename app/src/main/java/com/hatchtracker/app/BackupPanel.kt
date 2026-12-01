@@ -20,6 +20,7 @@ import kotlinx.coroutines.*
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")){uri->
         if(uri!=null){busy=true;scope.launch{try{withContext(Dispatchers.IO){
             val w=store.read()
+            SafeExport.requireEmpty(ctx,uri)
             (ctx.contentResolver.openOutputStream(uri,"wt")?:error("No output stream")).use{engine.create(w,it)}
             val verified=(ctx.contentResolver.openInputStream(uri)?:error("No readback")).use{engine.inspect(it)}
             try{check(verified.workspace==WorkspaceCodec.validate(w)){"Backup readback differs"}}finally{verified.close()}

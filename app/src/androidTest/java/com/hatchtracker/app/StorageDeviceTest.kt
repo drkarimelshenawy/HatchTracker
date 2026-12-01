@@ -95,6 +95,9 @@ class StorageDeviceTest {
             val store=WorkspaceStore(a);val w=fixture();store.replace(store.read(),w,false)
             rejected{MasterWorkbook(a).exportLocal(w,uri)}
             assertArrayEquals(target.copyOf(3),f.readBytes())
+            rejected{SafeExport.write(a,uri,byteArrayOf(1,2,3))}
+            assertArrayEquals(target.copyOf(3),f.readBytes())
+            f.writeBytes(byteArrayOf());SafeExport.write(a,uri,byteArrayOf(1,2,3));assertArrayEquals(byteArrayOf(1,2,3),f.readBytes())
             f.writeBytes(byteArrayOf());MasterWorkbook(a).exportLocal(w,uri)
             assertEquals(w,WorkbookRecovery.restore(f.readBytes()))
             val choice=StorageChoice(StorageTarget.DRIVE,"content://com.invalid.qa/tree/unavailable")

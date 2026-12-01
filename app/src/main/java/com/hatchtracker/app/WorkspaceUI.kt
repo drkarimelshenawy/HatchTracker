@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -30,10 +32,12 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var w by remember(store){mutableStateOf<Workspace?>(null)}
     var loadError by remember(store){mutableStateOf(false)}
     var busy by remember{mutableStateOf(false)}
-    var edit by remember{mutableStateOf<Hatch?>(null)}
-    var newRecord by remember{mutableStateOf(false)}
-    var newDate by remember{mutableStateOf(LocalDate.now())}
-    var editorGeneration by remember{mutableIntStateOf(0)}
+    var editId by rememberSaveable{mutableStateOf<String?>(null)}
+    val edit=w?.records?.firstOrNull{it.id==editId}
+    var newRecord by rememberSaveable{mutableStateOf(false)}
+    var newDateText by rememberSaveable{mutableStateOf(LocalDate.now().toString())}
+    val newDate=LocalDate.parse(newDateText)
+    var editorGeneration by rememberSaveable{mutableIntStateOf(0)}
     var activeCatalog by remember{mutableStateOf<CatalogKind?>(null)}
     var from by remember(page){mutableStateOf((if(page=="records")LocalDate.now() else LocalDate.now().withDayOfMonth(1)).toString())}
     var to by remember(page){mutableStateOf(LocalDate.now().toString())}
@@ -67,24 +71,20 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     val pdfPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
         val bytes=pdfBytes;pdfBytes=null
         if(uri!=null&&bytes!=null){busy=true;scope.launch{try{withContext(Dispatchers.IO){
-            (context.contentResolver.openOutputStream(uri,"wt")?:throw java.io.IOException("No stream")).use{it.write(bytes);it.flush()}
-            check((context.contentResolver.openInputStream(uri)?:throw java.io.IOException("No readback")).use{it.readBytes()}.contentEquals(bytes)){"PDF readback mismatch"}
+            SafeExport.write(context,uri,bytes)
         };exportMessage=tr("تم حفظ PDF والتحقق من القراءة","PDF saved and read back")}catch(e:Exception){error(e.localizedMessage?:"PDF export failed")}finally{busy=false}}}
     }
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")){uri->
         val bytes=exportBytes;exportBytes=null
         if(uri!=null&&bytes!=null){busy=true;scope.launch{try{
             withContext(Dispatchers.IO){
-                val output=context.contentResolver.openOutputStream(uri,"wt")?:throw java.io.IOException("No stream")
-                output.use{it.write(bytes);it.flush()}
-                val input=context.contentResolver.openInputStream(uri)?:throw java.io.IOException("No readback")
-                if(!input.use{it.readBytes()}.contentEquals(bytes))throw java.io.IOException("Readback mismatch")
+                SafeExport.write(context,uri,bytes)
             }
             exportMessage=tr("تم حفظ التقرير لدى مزود الملفات والتحقق من القراءة؛ الرفع السحابي غير مؤكد.","Report saved and read back; cloud upload not confirmed.")
         }catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}}
     }
     BackHandler(enabled=busy||attaching!=null||activeCatalog!=null||newRecord||edit!=null||customerHistory!=null||detail!=null){
-        if(!busy){if(attaching!=null)attachingId=null else if(detail!=null)detail=null else if(edit!=null||newRecord){edit=null;newRecord=false} else if(customerHistory!=null)customerHistory=null else activeCatalog=null}
+        if(!busy){if(attaching!=null)attachingId=null else if(detail!=null)detail=null else if(edit!=null||newRecord){editId=null;newRecord=false} else if(customerHistory!=null)customerHistory=null else activeCatalog=null}
     
     }
     if(attaching!=null){
@@ -102,7 +102,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         r.consumption.forEach{(id,n)->Text((names[id]?.name?:id)+": "+n.toPlainString()+" "+names[id]?.unit.orEmpty())}
         if(r.notes.isNotBlank())Text(r.notes)
         Button(onClick={attachingId=r.id},modifier=Modifier.fillMaxWidth()){Text(tr("المرفقات","Attachments"))}
-        OutlinedButton(onClick={detail=null;edit=r},modifier=Modifier.fillMaxWidth()){Text(tr("تعديل","Edit"))}
+        OutlinedButton(onClick={detail=null;editId=r.id},modifier=Modifier.fillMaxWidth()){Text(tr("تعديل","Edit"))}
         TextButton(onClick={detail=null}){Text(tr("رجوع","Back"))}
         return
     }
@@ -131,8 +131,8 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     if(newRecord||edit!=null){
         val current=edit
         key(editorGeneration) { HatchEditor(value,current,newDate,ar,busy,{r,next,attach->
-            try{persist(value.save(r)){edit=null;newRecord=next;newDate=r.day;editorGeneration++;if(attach)attachingId=r.id}}catch(e:Exception){error(e.localizedMessage?:"Invalid record")}
-        },{edit=null;newRecord=false},error,{item,done->
+            try{persist(value.save(r)){editId=null;newRecord=next;newDateText=r.day.toString();editorGeneration++;if(attach)attachingId=r.id}}catch(e:Exception){error(e.localizedMessage?:"Invalid record")}
+        },{editId=null;newRecord=false},error,{item,done->
             try{persist(value.save(item)){done(item.id)}}catch(e:Exception){error(e.localizedMessage?:"Invalid item")}
         }) }
         return
@@ -142,7 +142,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     }
     Text(when(page){"records"->tr("السجلات","Records");"reports"->tr("التقارير","Reports");else->tr("نظرة عامة","Overview")},style=MaterialTheme.typography.headlineMedium)
     if(page=="home"){
-        Button(onClick={newDate=LocalDate.now();newRecord=true},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(tr("تسجيل Hatch جديد","New hatch"))}
+        Button(onClick={newDateText=LocalDate.now().toString();newRecord=true},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(tr("تسجيل Hatch جديد","New hatch"))}
         OutlinedButton(onClick={navigate("records")},modifier=Modifier.fillMaxWidth()){Text(tr("سجلات اليوم","Today's records"))}
         OutlinedButton(onClick={navigate("reports")},modifier=Modifier.fillMaxWidth()){Text(tr("مركز التقارير","Reports center"))}
     }
@@ -192,7 +192,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             value.items.filter{it.kind==CatalogKind.PRODUCT}.forEach{item->Text(item.name+": "+(totals.consumption[item.id]?:BigDecimal.ZERO).toPlainString()+" "+item.unit)}
         }
     }
-    if(page=="records")Button(onClick={newDate=runCatching{LocalDate.parse(to)}.getOrDefault(LocalDate.now());newRecord=true},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل Hatch جديد","New hatch"))}
+    if(page=="records")Button(onClick={newDateText=runCatching{LocalDate.parse(to)}.getOrDefault(LocalDate.now()).toString();newRecord=true},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل Hatch جديد","New hatch"))}
     if(page=="home"){
         DashboardStorageStatus(ar)
         CatalogLinks(ar){activeCatalog=it}
@@ -206,7 +206,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
                 Text(r.birds.toString()+" · "+(names[r.methodId]?:r.methodId))
                 TextButton(onClick={detail=r}){Text(tr("التفاصيل","Details"))}
                 TextButton(onClick={attachingId=r.id}){Text(tr("المرفقات","Attachments")+" ("+value.attachments.count{it.recordId==r.id}+")")}
-                Row{TextButton(onClick={edit=r}){Text(tr("تعديل","Edit"))};TextButton(onClick={deleting=r}){Text(tr("حذف","Delete"))}}
+                Row{TextButton(onClick={editId=r.id}){Text(tr("تعديل","Edit"))};TextButton(onClick={deleting=r}){Text(tr("حذف","Delete"))}}
             }}}
         }
     }
@@ -275,13 +275,23 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
 }
 @Composable private fun HatchEditor(w:Workspace,old:Hatch?,start:LocalDate,ar:Boolean,busy:Boolean,save:(Hatch,Boolean,Boolean)->Unit,cancel:()->Unit,error:(String)->Unit,addItem:(CatalogItem,(String)->Unit)->Unit){
     fun tr(a:String,b:String)=if(ar)a else b
-    var day by remember(old,start){mutableStateOf((old?.day?:start).toString())}
-    var number by remember(old,start){mutableStateOf((old?.number?:w.nextNumber(start)).toString())}
-    var customer by remember(old){mutableStateOf(old?.customerId.orEmpty())}
-    var method by remember(old){mutableStateOf(old?.methodId.orEmpty())}
-    var birds by remember(old){mutableStateOf(old?.birds?.toString().orEmpty())}
-    var notes by remember(old){mutableStateOf(old?.notes.orEmpty())}
-    val amounts=remember(old){mutableStateMapOf<String,String>().apply{old?.consumption?.forEach{(id,n)->put(id,n.toPlainString())}}}
+    val initialDay=(old?.day?:start).toString()
+    val initialNumber=remember(old?.id,start){(old?.number?:w.nextNumber(start)).toString()}
+    val initialAmounts=old?.consumption.orEmpty().mapValues{it.value.toPlainString()}
+    var day by rememberSaveable(old?.id,start.toString()){mutableStateOf(initialDay)}
+    var number by rememberSaveable(old?.id,start.toString()){mutableStateOf(initialNumber)}
+    var customer by rememberSaveable(old?.id){mutableStateOf(old?.customerId.orEmpty())}
+    var method by rememberSaveable(old?.id){mutableStateOf(old?.methodId.orEmpty())}
+    var birds by rememberSaveable(old?.id){mutableStateOf(old?.birds?.toString().orEmpty())}
+    var notes by rememberSaveable(old?.id){mutableStateOf(old?.notes.orEmpty())}
+    var amounts by rememberSaveable(old?.id,stateSaver=Saver<Map<String,String>,ArrayList<String>>(
+        save={map->ArrayList(map.flatMap{listOf(it.key,it.value)})},
+        restore={pairs->pairs.chunked(2).associate{it[0] to it[1]}}
+    )){mutableStateOf(initialAmounts)}
+    var discard by rememberSaveable{mutableStateOf(false)}
+    val dirty=day!=initialDay||number!=initialNumber||customer!=old?.customerId.orEmpty()||method!=old?.methodId.orEmpty()||birds!=old?.birds?.toString().orEmpty()||notes!=old?.notes.orEmpty()||amounts.filterValues{it.isNotBlank()}!=initialAmounts
+    fun requestCancel(){if(!busy){if(dirty)discard=true else cancel()}}
+    BackHandler{requestCancel()}
     Text(tr("تسجيل Hatch","Hatch record"),style=MaterialTheme.typography.headlineSmall)
     DateField(tr("التاريخ","Day"),day,{day=it;runCatching{LocalDate.parse(it)}.getOrNull()?.let{d->number=if(old?.day==d)old.number.toString() else w.nextNumber(d).toString()}},ar)
     OutlinedTextField(number,{number=it},label={Text(tr("رقم الهاتش","Hatch No."))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
@@ -291,7 +301,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     SelectItem(tr("الطريقة","Method"),w.items.filter{it.kind==CatalogKind.METHOD&&(!it.archived||it.id==method)},method,{method=it},tr("اختر","Choose"))
     QuickAdd(tr("إضافة طريقة تحصين","Add method"),CatalogKind.METHOD,busy,ar,addItem,{method=it})
     w.items.filter{it.kind==CatalogKind.PRODUCT&&(!it.archived||amounts.containsKey(it.id))}.forEach{i->
-        OutlinedTextField(amounts[i.id].orEmpty(),{amounts[i.id]=it},label={Text(i.name+" "+i.unit)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(amounts[i.id].orEmpty(),{amounts=amounts+(i.id to it)},label={Text(i.name+" "+i.unit)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth())
     }
     OutlinedTextField(notes,{notes=it},label={Text(tr("ملاحظات","Notes"))},modifier=Modifier.fillMaxWidth())
     fun submit(next:Boolean,attach:Boolean=false){
@@ -301,7 +311,11 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     Button(enabled=!busy,onClick={submit(false)},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ","Save Hatch"))}
     Button(enabled=!busy,onClick={submit(true)},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ وإضافة التالي","Save & Add Next Hatch"))}
     OutlinedButton(enabled=!busy,onClick={submit(false,true)},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ وإضافة مرفقات","Save & add attachments"))}
-    TextButton(enabled=!busy,onClick=cancel){Text(tr("إلغاء","Cancel"))}
+    TextButton(enabled=!busy,onClick={requestCancel()}){Text(tr("إلغاء","Cancel"))}
+    if(discard)AlertDialog(onDismissRequest={discard=false},title={Text(tr("تجاهل التعديلات؟","Discard changes?"))},
+        text={Text(tr("لم تحفظ المدخلات الحالية.","Current entries have not been saved."))},
+        confirmButton={TextButton(onClick={discard=false;cancel()}){Text(tr("تجاهل","Discard"))}},
+        dismissButton={TextButton(onClick={discard=false}){Text(tr("متابعة التحرير","Continue editing"))}})
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
