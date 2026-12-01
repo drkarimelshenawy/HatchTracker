@@ -18,7 +18,7 @@ object WorkspaceCodec {
             Hatch(r.getString("id"),LocalDate.parse(r.getString("day")),r.getInt("number"),r.getString("customer"),r.getLong("birds"),r.getString("method"),c.keys().asSequence().associateWith{BigDecimal(c.getString(it))},r.getString("notes"))
         }},root.optJSONArray("attachments")?.let{a->List(a.length()){i->a.getJSONObject(i).let{
             Attachment(it.getString("id"),it.getString("recordId"),it.getString("name"),it.getString("mime"),it.getLong("size"),it.getString("sha256"),it.getString("relativePath"),it.optString("verifiedTree").ifBlank{null})
-        }}}?:emptyList(),root.optJSONObject("profile")?.let{ProfessionalProfile(it.optString("engineer"),it.optString("job"),it.optString("company"),it.optString("phone"),it.optString("email"),it.optString("address"))}?:ProfessionalProfile())
+        }}}?:emptyList(),root.optJSONObject("profile")?.let{ProfessionalProfile(it.optString("engineer"),it.optString("job"),it.optString("company"),it.optString("phone"),it.optString("email"),it.optString("address"),it.optString("companyLogo"),it.optString("profilePhoto"))}?:ProfessionalProfile())
     }
     fun encode(w:Workspace,portable:Boolean=false):ByteArray{
         val items=JSONArray();w.items.forEach{items.put(JSONObject().put("id",it.id).put("kind",it.kind.name).put("name",it.name).put("unit",it.unit).put("archived",it.archived).put("phone",it.phone).put("address",it.address).put("notes",it.notes))}
@@ -26,9 +26,12 @@ object WorkspaceCodec {
         val attachments=JSONArray();w.attachments.forEach{a->attachments.put(JSONObject().put("id",a.id).put("recordId",a.recordId).put("name",a.name).put("mime",a.mime).put("size",a.size).put("sha256",a.sha256).put("relativePath",a.relativePath).put("verifiedTree",if(portable)"" else a.verifiedTree.orEmpty()))}
         val p=w.profile
         val profile=JSONObject().put("engineer",p.engineer).put("job",p.job).put("company",p.company).put("phone",p.phone).put("email",p.email).put("address",p.address)
+        if(p.companyLogo.isNotBlank())profile.put("companyLogo",p.companyLogo)
+        if(p.profilePhoto.isNotBlank())profile.put("profilePhoto",p.profilePhoto)
         return JSONObject().put("schema",1).put("items",items).put("records",rows).put("attachments",attachments).put("profile",profile).toString().toByteArray(Charsets.UTF_8)
     }
     fun validate(w:Workspace):Workspace{
+        require(w.profile.media().all{it.matches(Regex("[0-9a-f]{64}"))})
         require(w.items.map{it.id}.toSet().size==w.items.size)
         require(w.items.all{it.id.isNotBlank()&&it.name.isNotBlank()})
         require(w.items.groupBy{it.kind}.values.all{g->g.map{it.name.trim().lowercase(java.util.Locale.ROOT)}.toSet().size==g.size})

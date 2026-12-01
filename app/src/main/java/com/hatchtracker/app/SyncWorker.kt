@@ -39,6 +39,8 @@ class SyncWorker(context:Context,params:WorkerParameters):Worker(context,params)
             if(prefs.attachments.target==StorageTarget.DRIVE){
                 val tree=prefs.attachments.treeUri
                 if(tree==null)pending=true else {
+                    val profileMedia=ProfileMedia(ctx)
+                    snapshot.profile.media().forEach{id->try{profileMedia.sync(id,Uri.parse(tree))}catch(e:Exception){pending=true}}
                     val engine=AttachmentStore(ctx)
                     val updated=snapshot.attachments.map{a->
                         try{if(!engine.file(a).exists())engine.recover(a,Uri.parse(tree)) else if(a.verifiedTree==tree)a else engine.sync(a,Uri.parse(tree))}catch(e:Exception){pending=true;a}

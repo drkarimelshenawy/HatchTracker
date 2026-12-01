@@ -8,7 +8,9 @@ enum class CatalogKind { CUSTOMER, PRODUCT, METHOD }
 data class CatalogItem(val id:String,val kind:CatalogKind,val name:String,val unit:String="",val archived:Boolean=false,val phone:String="",val address:String="",val notes:String="")
 data class Hatch(val id:String,val day:LocalDate,val number:Int,val customerId:String,val birds:Long,val methodId:String,val consumption:Map<String,BigDecimal>,val notes:String="")
 data class Attachment(val id:String,val recordId:String,val name:String,val mime:String,val size:Long,val sha256:String,val relativePath:String,val verifiedTree:String?=null)
-data class ProfessionalProfile(val engineer:String="",val job:String="",val company:String="",val phone:String="",val email:String="",val address:String="")
+data class ProfessionalProfile(val engineer:String="",val job:String="",val company:String="",val phone:String="",val email:String="",val address:String="",val companyLogo:String="",val profilePhoto:String="") {
+    fun media()=listOf(companyLogo,profilePhoto).filter{it.isNotBlank()}.distinct()
+}
 data class Workspace(val items:List<CatalogItem>,val records:List<Hatch>,val attachments:List<Attachment> = emptyList(),val profile:ProfessionalProfile=ProfessionalProfile()) {
     fun nextNumber(day:LocalDate):Int = Math.addExact(records.filter{it.day==day}.maxOfOrNull{it.number} ?: 0,1)
     fun save(item:CatalogItem):Workspace {
