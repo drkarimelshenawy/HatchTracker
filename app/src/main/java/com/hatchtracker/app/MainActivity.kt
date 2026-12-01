@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick={save(p.copy(completed=true))}) {Text(tr("تخطي الإعداد","Skip setup"))}
                 }
                 when(p.step) {
-                    0 -> { Heading("HatchTracker"); Text(tr("مرحبًا بك في إدارة عمليات تحصين الدواجن","Welcome to poultry vaccination management")) }
+                    0 -> { BrandLogo(); Heading("HatchTracker"); Text(tr("مرحبًا بك في إدارة عمليات تحصين الدواجن","Welcome to poultry vaccination management")) }
                     1 -> { Heading(tr("اختر لغتك","Choose your language"))
                         Option("العربية",p.arabic){save(p.copy(arabic=true))}
                         Option("English",!p.arabic){save(p.copy(arabic=false))} }
@@ -145,11 +145,13 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     "about" -> {
+                        BrandLogo()
                         Heading("HatchTracker")
                         Text("Version ${BuildConfig.VERSION_NAME}")
                         Text(tr("إدارة عمليات تحصين الدواجن وتنظيم البيانات والسجلات.","Poultry vaccination management."))
                         HorizontalDivider()
                         Text("Developed by K.A")
+                        BrandLogo(developer=true)
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     "updates" -> {
@@ -159,6 +161,7 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     else -> {
+                        BrandLogo()
                         Heading("HatchTracker")
                         WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceEvenly){TextButton(onClick={workingPage="home"}){Text(tr("الرئيسية","Home"))};TextButton(onClick={workingPage="records"}){Text(tr("السجلات","Records"))};TextButton(onClick={workingPage="reports"}){Text(tr("التقارير","Reports"))};TextButton(onClick={page="settings"}){Text(tr("الإعدادات","Settings"))}}
