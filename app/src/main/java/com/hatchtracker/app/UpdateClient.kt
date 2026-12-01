@@ -15,7 +15,8 @@ import kotlinx.coroutines.ensureActive
 
 /** Read-only public v2 release client. No credentials, device identifiers or business data transmitted. */
 class UpdateClient(private val context:Context){
-    private val endpoint="https://firestore.googleapis.com/v1/projects/appcore-2026/databases/(default)/documents/simpleReleases/hatchtracker_android_production"
+    val channel=if(BuildConfig.APPCORE_PILOT)"pilot" else "production"
+    private val endpoint="https://firestore.googleapis.com/v1/projects/appcore-2026/databases/(default)/documents/simpleReleases/hatchtracker_android_"+channel
     data class Published(val release:AppCoreContract.Release,val revision:Long,val version:String,val notes:String)
     private fun connection(url:URL)= (url.openConnection() as HttpURLConnection).apply{
         instanceFollowRedirects=false;connectTimeout=12000;readTimeout=20000;useCaches=false
@@ -39,7 +40,7 @@ class UpdateClient(private val context:Context){
             val r=AppCoreContract.Release(int("schemaVersion").toInt(),str("projectId"),str("platform"),str("channel"),str("state"),int("versionCode"),bool("stopped"),int("availableAt"),str("url"),int("size"),str("sha256"),str("signerSha256"))
             val revision=int("revision");val version=str("versionName")
             require(revision>0&&version.isNotBlank()&&version.length<=50&&r.versionCode in 1..2100000000L&&r.size in 1..104857600L)
-            require(r.schemaVersion==2&&r.projectId==AppCoreContract.PROJECT&&r.platform==AppCoreContract.PLATFORM&&r.channel==AppCoreContract.CHANNEL&&r.state=="published")
+            require(r.schemaVersion==2&&r.projectId==AppCoreContract.PROJECT&&r.platform==AppCoreContract.PLATFORM&&r.channel==channel&&r.state=="published")
             return Published(r,revision,version,str("notes").take(2000))
         }finally{c.disconnect()}
     }
@@ -66,7 +67,7 @@ class UpdateClient(private val context:Context){
     suspend fun download(p:Published,progress:(Long,Long)->Unit):File{
         val current=check()?:throw IOException("Release not published")
         val r=current.release
-        require(current==p&&AppCoreContract.eligible(r,installedCode(),System.currentTimeMillis())){"Policy changed or update is unavailable"}
+        require(current==p&&AppCoreContract.eligible(r,installedCode(),System.currentTimeMillis(),channel)){"Policy changed or update is unavailable"}
         require(signer(context.packageManager.getPackageInfo(context.packageName,flags)).equals(r.signerSha256,true)){"Update certificate differs from installed application"}
         val dir=File(context.cacheDir,"updates");check(dir.isDirectory||dir.mkdirs())
         val tmp=File(dir,"update.part");val apk=File(dir,"update.apk")

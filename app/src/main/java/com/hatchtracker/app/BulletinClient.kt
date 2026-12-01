@@ -28,7 +28,7 @@ internal object BulletinContract{
 internal class BulletinClient(context:Context){
     private val prefs=context.getSharedPreferences("appcore-bulletin",Context.MODE_PRIVATE)
     fun fetch():Bulletin? {
-        val collection=if(BuildConfig.DEBUG)"pilotBulletins" else "publicBulletins"
+        val collection=if(BuildConfig.APPCORE_PILOT)"pilotBulletins" else "publicBulletins"
         val c=URL("https://firestore.googleapis.com/v1/projects/appcore-2026/databases/(default)/documents/"+collection+"/hatchtracker").openConnection() as HttpURLConnection
         try{
             c.instanceFollowRedirects=false;c.connectTimeout=6000;c.readTimeout=6000;c.useCaches=false
@@ -48,7 +48,7 @@ internal class BulletinClient(context:Context){
     var current by remember{mutableStateOf<Bulletin?>(null)}
     var dismissed by remember{mutableLongStateOf(0)}
     LaunchedEffect(Unit){
-        dismissed=ctx.getSharedPreferences("appcore-bulletin",Context.MODE_PRIVATE).getLong("dismissed-"+BuildConfig.DEBUG,0)
+        dismissed=ctx.getSharedPreferences("appcore-bulletin",Context.MODE_PRIVATE).getLong("dismissed-"+BuildConfig.APPCORE_PILOT,0)
         while(true){
             current=withContext(Dispatchers.IO){runCatching{BulletinClient(ctx).fetch()}.getOrNull()}
             delay(15*60*1000L)
@@ -58,7 +58,7 @@ internal class BulletinClient(context:Context){
         OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
             Text(b.title,style=MaterialTheme.typography.titleMedium)
             Text(b.body)
-            TextButton(onClick={dismissed=b.revision;ctx.getSharedPreferences("appcore-bulletin",Context.MODE_PRIVATE).edit().putLong("dismissed-"+BuildConfig.DEBUG,b.revision).apply()}){Text(if(ar)"إغلاق" else "Dismiss")}
+            TextButton(onClick={dismissed=b.revision;ctx.getSharedPreferences("appcore-bulletin",Context.MODE_PRIVATE).edit().putLong("dismissed-"+BuildConfig.APPCORE_PILOT,b.revision).apply()}){Text(if(ar)"إغلاق" else "Dismiss")}
         }}
     }
 }

@@ -30,7 +30,7 @@ import java.io.File
                 result==null->tr("لا توجد سياسة تحديث منشورة لهذا التطبيق.","No published release policy for this app.")
                 result.release.stopped->tr("تم إيقاف توزيع التحديث.","Update distribution is stopped.")
                 result.release.versionCode<=engine.installedCode()->tr("لا يوجد إصدار أحدث في السياسة المنشورة.","No newer published version.")
-                AppCoreContract.eligible(result.release,engine.installedCode(),System.currentTimeMillis())->{offered=result;tr("يتوفر تحديث","Update available")}
+                AppCoreContract.eligible(result.release,engine.installedCode(),System.currentTimeMillis(),engine.channel)->{offered=result;tr("يتوفر تحديث","Update available")}
                 else->tr("سياسة التحديث غير متاحة أو غير صالحة.","Release policy unavailable or invalid.")
             }
         }catch(e:CancellationException){throw e}catch(e:Exception){message=tr("تعذر التحقق من AppCore. البيانات المحلية متاحة.","AppCore check unavailable. Local data remains accessible.")}

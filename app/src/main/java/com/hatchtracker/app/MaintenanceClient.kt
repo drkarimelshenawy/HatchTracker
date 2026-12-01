@@ -24,12 +24,12 @@ internal object MaintenanceContract{
     }
 }
 class MaintenanceClient(context:Context){
-    private val prefs=context.getSharedPreferences("maintenance-v1",Context.MODE_PRIVATE)
+    private val prefs=context.getSharedPreferences("maintenance-v1-"+BuildConfig.APPCORE_PILOT,Context.MODE_PRIVATE)
     internal fun read():MaintenancePolicy?{
         val now=System.currentTimeMillis()
         val cached=runCatching{MaintenanceContract.parse(prefs.getString("payload","").orEmpty(),now)}.getOrNull()
         return try{
-            val c=URL("https://appcore-poc.dr-karimelshenawy.workers.dev/api/v1/apps/hatchtracker/android/config").openConnection() as HttpURLConnection
+            val c=URL("https://appcore-poc.dr-karimelshenawy.workers.dev/api/v1/"+(if(BuildConfig.APPCORE_PILOT)"pilot/" else "")+"apps/hatchtracker/android/config").openConnection() as HttpURLConnection
             try{
                 c.instanceFollowRedirects=false;c.connectTimeout=5000;c.readTimeout=5000;c.useCaches=false
                 if(c.responseCode!=200)throw java.io.IOException("Config unavailable")

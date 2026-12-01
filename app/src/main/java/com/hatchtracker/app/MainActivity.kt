@@ -26,6 +26,10 @@ import androidx.compose.ui.unit.dp
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        AppCoreInstallation.refresh(this)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val store = LocalStore(this)
@@ -139,6 +143,7 @@ class MainActivity : ComponentActivity() {
                         RecoveryPanel(workspaceStore,p.arabic)
                         BackupPanel(workspaceStore,p.arabic)
                         LinkRow(tr("الملف التعريفي المهني","Professional profile")){page="profile"}
+                        AppCoreNotificationSettings(p.arabic)
                         LinkRow(tr("التحقق من التحديثات","Check for updates")){page="updates"}
                         LinkRow(tr("عن التطبيق","About")){page="about"}
                         LinkRow(tr("إعادة الجولة التعريفية","Show introduction again")){save(p.copy(completed=false,step=0));page="home"}

@@ -1,0 +1,165 @@
+package com.hatchtracker.app
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.delay
+
+/** Minimal AppCore-only anonymous installation. No business data, analytics or hardware identifiers.
+ * Activation requires the specifically provisioned HatchTracker Firebase Android configuration. */
+object AppCoreInstallation {
+    private val executor=Executors.newSingleThreadExecutor()
+    private val busy=AtomicBoolean(false)
+    @Volatile private var lastAttempt=-600000L
+    private const val topic="appcore_v2_hatchtracker_android"
+    private const val channel="ht_updates_v2"
+    private fun prefs(c:Context)=c.getSharedPreferences("ht_appcore_installation",Context.MODE_PRIVATE)
+    fun configured():Boolean=BuildConfig.APPCORE_PILOT&&runCatching{
+        FirebaseApp.getInstance().options.projectId=="appcore-2026"
+    }.getOrDefault(false)
+    fun consent(c:Context)=prefs(c).getBoolean("notifications",false)
+    fun enabled(c:Context)=consent(c)&&NotificationManagerCompat.from(c).areNotificationsEnabled()&&
+        (Build.VERSION.SDK_INT<33||ContextCompat.checkSelfPermission(c,Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)
+    fun status(c:Context)=prefs(c).getString("registration","").orEmpty()
+    fun notificationStatus(c:Context)=prefs(c).getString("push","").orEmpty()
+    fun setConsent(c:Context,value:Boolean){
+        check(prefs(c).edit().putBoolean("notifications",value).commit())
+        refresh(c,true)
+    }
+    fun refresh(context:Context,force:Boolean=false){
+        if(!configured())return
+        val now=SystemClock.elapsedRealtime()
+        if(!force&&now-lastAttempt<300000L)return
+        if(!busy.compareAndSet(false,true))return
+        lastAttempt=now
+        val c=context.applicationContext
+        executor.execute{
+            try{
+                val app=FirebaseApp.getInstance()
+                val auth=FirebaseAuth.getInstance(app)
+                val user=auth.currentUser?:Tasks.await(auth.signInAnonymously(),20,TimeUnit.SECONDS).user
+                require(user!=null&&user.isAnonymous)
+                val db=FirebaseFirestore.getInstance(app)
+                val p=prefs(c)
+                val time=System.currentTimeMillis()
+                val previous=p.getLong("registeredAt",0)
+                if(p.getString("uid","")!=user.uid||p.getInt("registeredVersion",0)!=BuildConfig.VERSION_CODE||time<previous||time-previous>=3660000L){
+                    try{
+                        Tasks.await(db.collection("registeredDevices").document("hatchtracker").collection("items").document(user.uid)
+                            .set(mapOf("platform" to "android","versionCode" to BuildConfig.VERSION_CODE,"lastSeen" to FieldValue.serverTimestamp())),20,TimeUnit.SECONDS)
+                        p.edit().putString("uid",user.uid).putInt("registeredVersion",BuildConfig.VERSION_CODE).putLong("registeredAt",time).putString("registration","accepted").apply()
+                    }catch(e:Exception){p.edit().putString("registration","pending").apply()}
+                }
+                // Registration above is never conditional on notification permission.
+                val messaging=FirebaseMessaging.getInstance()
+                val push=db.collection("hatchtrackerPushSubscriptions").document(user.uid)
+                val old=p.getInt("subscribedVersion",0)
+                try{
+                    if(old>0&&(old!=BuildConfig.VERSION_CODE||!enabled(c)))Tasks.await(messaging.unsubscribeFromTopic(topic+"_v"+old),20,TimeUnit.SECONDS)
+                    if(enabled(c)){
+                        createChannel(c)
+                        messaging.isAutoInitEnabled=true
+                        val token=Tasks.await(messaging.token,20,TimeUnit.SECONDS)
+                        require(token.length in 20..4096)
+                        if(!enabled(c))throw IllegalStateException("Consent changed")
+                        Tasks.await(messaging.subscribeToTopic(topic+"_all"),20,TimeUnit.SECONDS)
+                        Tasks.await(messaging.subscribeToTopic(topic+"_v"+BuildConfig.VERSION_CODE),20,TimeUnit.SECONDS)
+                        // Persist version immediately so retries can remove an obsolete topic.
+                        p.edit().putInt("subscribedVersion",BuildConfig.VERSION_CODE).apply()
+                        if(!enabled(c))throw IllegalStateException("Consent changed")
+                        Tasks.await(push.set(mapOf("platform" to "android","versionCode" to BuildConfig.VERSION_CODE,"token" to token,"updatedAt" to FieldValue.serverTimestamp())),20,TimeUnit.SECONDS)
+                        p.edit().putString("push","accepted").apply()
+                    }else{
+                        messaging.isAutoInitEnabled=false
+                        if(old>0||p.getString("push","").orEmpty().isNotBlank()){
+                            Tasks.await(messaging.unsubscribeFromTopic(topic+"_all"),20,TimeUnit.SECONDS)
+                            Tasks.await(messaging.unsubscribeFromTopic(topic+"_v"+BuildConfig.VERSION_CODE),20,TimeUnit.SECONDS)
+                            Tasks.await(push.delete(),20,TimeUnit.SECONDS)
+                        }
+                        p.edit().remove("subscribedVersion").putString("push","disabled").apply()
+                    }
+                }catch(e:Exception){p.edit().putString("push","pending").apply()}
+            }catch(e:Exception){prefs(c).edit().putString("registration","pending").apply()}
+            finally{busy.set(false)}
+        }
+    }
+    private fun createChannel(c:Context){
+        c.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel,"HatchTracker — Updates & News",NotificationManager.IMPORTANCE_DEFAULT))
+    }
+    @Synchronized fun receive(c:Context,message:RemoteMessage){
+        if(!configured()||!enabled(c)||message.data["projectId"]!="hatchtracker")return
+        val id=message.data["appcoreNotificationId"]?:return
+        if(!id.matches(Regex("[A-Za-z0-9_-]{1,128}")))return
+        val targetVersion=message.data["versionCode"]?.toIntOrNull()
+        if(targetVersion!=null&&targetVersion!=0&&targetVersion!=BuildConfig.VERSION_CODE)return
+        val title=message.data["title"]?.take(80)?:return
+        val body=message.data["body"]?.take(400)?:return
+        if(title.isBlank()||body.isBlank())return
+        val p=prefs(c);val seen=p.getStringSet("seen",emptySet()).orEmpty().toMutableSet()
+        if(!seen.add(id))return
+        if(seen.size>256)seen.remove(seen.first{it!=id})
+        if(!p.edit().putStringSet("seen",seen).commit())return
+        createChannel(c)
+        val open=PendingIntent.getActivity(c,id.hashCode(),Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n=NotificationCompat.Builder(c,channel).setSmallIcon(R.drawable.ht_notification).setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setAutoCancel(true).setContentIntent(open).build()
+        try{NotificationManagerCompat.from(c).notify(id.hashCode(),n)}catch(_:SecurityException){}
+    }
+}
+class HatchMessagingService:FirebaseMessagingService(){
+    override fun onNewToken(token:String){AppCoreInstallation.refresh(applicationContext,true)}
+    override fun onMessageReceived(message:RemoteMessage){AppCoreInstallation.receive(applicationContext,message)}
+}
+@Composable fun AppCoreNotificationSettings(ar:Boolean){
+    val c=LocalContext.current
+    fun tr(a:String,b:String)=if(ar)a else b
+    var on by remember{mutableStateOf(AppCoreInstallation.consent(c))}
+    var registration by remember{mutableStateOf(AppCoreInstallation.status(c))}
+    var push by remember{mutableStateOf(AppCoreInstallation.notificationStatus(c))}
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+        on=granted;AppCoreInstallation.setConsent(c,granted)
+    }
+    LaunchedEffect(Unit){while(true){registration=AppCoreInstallation.status(c);push=AppCoreInstallation.notificationStatus(c);delay(1500)}}
+    OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp)){
+        Text(tr("إشعارات التطبيق","App notifications"),style=MaterialTheme.typography.titleMedium)
+        if(!AppCoreInstallation.configured())Text(tr("الاتصال التجريبي بـ AppCore غير مفعّل في هذه النسخة.","AppCore pilot is not configured in this build."))
+        else{
+            Text(tr("تسجيل الجهاز: ","Device registration: ")+when(registration){"accepted"->tr("تم","Accepted");else->tr("غير مؤكد","Unconfirmed")})
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                Text(tr("استقبال الإشعارات","Receive notifications"))
+                Switch(checked=on,onCheckedChange={value->
+                    if(value&&Build.VERSION.SDK_INT>=33&&ContextCompat.checkSelfPermission(c,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    else{on=value;AppCoreInstallation.setConsent(c,value)}
+                })
+            }
+            Text(tr("حالة الإشعارات: ","Notification status: ")+when(push){"accepted"->tr("تم الاشتراك","Subscribed");"disabled"->tr("متوقفة","Disabled");else->tr("غير مؤكدة","Unconfirmed")})
+        }
+    }}
+}
