@@ -1,0 +1,21 @@
+name: HatchTracker persistent maintenance focused QA
+on:
+  push:
+    branches: [feat/hatchtracker-persistent-config-20261202]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle --no-daemon :app:testDebugUnitTest --tests 'com.hatchtracker.app.MaintenanceContractTest'

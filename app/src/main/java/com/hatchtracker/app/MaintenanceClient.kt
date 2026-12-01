@@ -26,9 +26,9 @@ internal object MaintenanceContract{
         require(j.keys().asSequence().toSet()==setOf("schemaVersion","projectId","platform","revision","expiresAt","maintenance","flags"))
         require(j.getInt("schemaVersion")==1&&j.getString("projectId")=="hatchtracker"&&j.getString("platform")=="android")
         val revision=j.getLong("revision");val expiry=j.getLong("expiresAt")
-        require(revision>0&&expiry>now&&expiry<=now+86400000L)
+        require(revision>0&&expiry>=0&&expiry<=9007199254740991L)
         require(j.getJSONObject("flags").length()==0){"HatchTracker does not use feature flags"}
-        return MaintenancePolicy(revision,expiry,j.getBoolean("maintenance"))
+        return MaintenancePolicy(revision,0,j.getBoolean("maintenance"))
     }
 }
 class MaintenanceClient(context:Context){
@@ -36,7 +36,7 @@ class MaintenanceClient(context:Context){
     internal fun read():MaintenancePolicy?{
         if(!AppCoreInstallation.configured())return null
         val now=System.currentTimeMillis()
-        val cached=runCatching{MaintenanceContract.parse(prefs.getString("payload","").orEmpty(),now)}.getOrNull()
+        val cached=runCatching{MaintenanceContract.parse(prefs.getString("payload","").orEmpty(),now)}.getOrNull()?.takeIf{it.revision>=prefs.getLong("revision",0)}
         return try{
             val collection=if(BuildConfig.APPCORE_PILOT)"pilotConfigs" else "publicConfigs"
             val c=URL("https://firestore.googleapis.com/v1/projects/appcore-2026/databases/(default)/documents/"+collection+"/hatchtracker_android").openConnection() as HttpURLConnection
@@ -63,9 +63,7 @@ class MaintenanceClient(context:Context){
         while(true){
             val policy=withContext(Dispatchers.IO){client.read()}
             active=policy?.maintenance==true
-            val remaining=policy?.let{(it.expiresAt-System.currentTimeMillis()).coerceAtLeast(1000L)}?:300000L
-            delay(minOf(300000L,remaining))
-            if(policy!=null&&policy.expiresAt<=System.currentTimeMillis())active=false
+            delay(300000L)
         }
     }
     if(active)OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
