@@ -26,6 +26,7 @@ internal object MaintenanceContract{
 class MaintenanceClient(context:Context){
     private val prefs=context.getSharedPreferences("maintenance-v1-"+BuildConfig.APPCORE_PILOT,Context.MODE_PRIVATE)
     internal fun read():MaintenancePolicy?{
+        if(!AppCoreInstallation.configured())return null
         val now=System.currentTimeMillis()
         val cached=runCatching{MaintenanceContract.parse(prefs.getString("payload","").orEmpty(),now)}.getOrNull()
         return try{

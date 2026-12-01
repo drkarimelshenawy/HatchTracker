@@ -12,7 +12,12 @@ for asset in ka_light ka_dark hatch_logo_light hatch_logo_dark hatch_icon_light 
 done
 test -f app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
 export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
-gradle --no-daemon -Pandroid.aapt2FromMavenOverride="$(command -v aapt2)" :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
+PILOT=()
+if [[ "${HATCH_APPCORE_PILOT:-0}" == "1" ]]; then
+  test -s app/google-services.json || { echo "HatchTracker Firebase config required"; exit 1; }
+  PILOT+=(-PhatchtrackerAppCorePilot=true)
+fi
+gradle --no-daemon "${PILOT[@]}" -Pandroid.aapt2FromMavenOverride="$(command -v aapt2)" :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
 APK="app/build/outputs/apk/release/app-release-unsigned.apk"
 TOOLS="$(dirname "$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -1)")"
 OUT="$HOME/storage/downloads"
@@ -29,3 +34,4 @@ cp "$WORK/signed.apk" "$OUT/HatchTracker-1.0.0-signed.apk"
 cp "$WORK/signer.txt" "$OUT/HatchTracker-1.0.0-signer.txt"
 (cd "$OUT" && sha256sum HatchTracker-1.0.0-signed.apk > HatchTracker-1.0.0.sha256)
 echo "Signed APK prepared locally. Device acceptance and AppCore approval are separate."
+if [[ "${HATCH_APPCORE_PILOT:-0}" != "1" ]]; then echo "Local-only build: AppCore disabled."; else echo "Isolated AppCore pilot build: no production distribution."; fi

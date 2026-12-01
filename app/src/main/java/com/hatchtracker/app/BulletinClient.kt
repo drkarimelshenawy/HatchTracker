@@ -28,6 +28,7 @@ internal object BulletinContract{
 internal class BulletinClient(context:Context){
     private val prefs=context.getSharedPreferences("appcore-bulletin",Context.MODE_PRIVATE)
     fun fetch():Bulletin? {
+        if(!AppCoreInstallation.configured())return null
         val collection=if(BuildConfig.APPCORE_PILOT)"pilotBulletins" else "publicBulletins"
         val c=URL("https://firestore.googleapis.com/v1/projects/appcore-2026/databases/(default)/documents/"+collection+"/hatchtracker").openConnection() as HttpURLConnection
         try{

@@ -5,7 +5,16 @@ plugins {
 }
 val pilotRequested = providers.gradleProperty("hatchtrackerAppCorePilot").orNull == "true"
 if (pilotRequested) {
-    require(file("google-services.json").isFile) { "HatchTracker Android Firebase configuration is required for the AppCore pilot" }
+    val config = file("google-services.json")
+    require(config.isFile) { "HatchTracker Android Firebase configuration is required for the AppCore pilot" }
+    val json = groovy.json.JsonSlurper().parse(config) as Map<*, *>
+    val project = json["project_info"] as? Map<*, *>
+    val clients = json["client"] as? List<*>
+    require(project?.get("project_id") == "appcore-2026" && clients.orEmpty().any { entry ->
+        val info = (entry as? Map<*, *>)?.get("client_info") as? Map<*, *>
+        val androidInfo = info?.get("android_client_info") as? Map<*, *>
+        androidInfo?.get("package_name") == "com.hatchtracker.app"
+    }) { "Firebase configuration must belong to AppCore and HatchTracker Android" }
     apply(plugin = "com.google.gms.google-services")
 }
 android {

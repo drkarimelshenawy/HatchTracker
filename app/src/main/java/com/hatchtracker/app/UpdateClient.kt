@@ -12,9 +12,13 @@ import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 
 /** Read-only public v2 release client. No credentials, device identifiers or business data transmitted. */
 class UpdateClient(private val context:Context){
+    companion object { private val downloadLock=Mutex() }
     val channel=if(BuildConfig.APPCORE_PILOT)"pilot" else "production"
     private val endpoint="https://firestore.googleapis.com/v1/projects/appcore-2026/databases/(default)/documents/simpleReleases/hatchtracker_android_"+channel
     data class Published(val release:AppCoreContract.Release,val revision:Long,val version:String,val notes:String)
@@ -23,6 +27,7 @@ class UpdateClient(private val context:Context){
         setRequestProperty("Cache-Control","no-cache")
     }
     fun check():Published?{
+        check(AppCoreInstallation.configured()){"AppCore pilot is not configured for this build"}
         val c=connection(URL(endpoint))
         try{
             val code=c.responseCode
@@ -64,14 +69,17 @@ class UpdateClient(private val context:Context){
         val current=signer(pm.getPackageInfo(context.packageName,flags))
         require(current.equals(r.signerSha256,true)&&signer(info).equals(current,true)){"Signing certificate mismatch"}
     }
-    suspend fun download(p:Published,progress:(Long,Long)->Unit):File{
+    suspend fun download(p:Published,progress:(Long,Long)->Unit):File=downloadLock.withLock{
         val current=check()?:throw IOException("Release not published")
         val r=current.release
         require(current==p&&AppCoreContract.eligible(r,installedCode(),System.currentTimeMillis(),channel)){"Policy changed or update is unavailable"}
         require(signer(context.packageManager.getPackageInfo(context.packageName,flags)).equals(r.signerSha256,true)){"Update certificate differs from installed application"}
         val dir=File(context.cacheDir,"updates");check(dir.isDirectory||dir.mkdirs())
-        val tmp=File(dir,"update.part");val apk=File(dir,"update.apk")
+        // PackageManager needs a real .apk archive; each attempt has an independent staging path.
+        val attempt=File(dir,UUID.randomUUID().toString());check(attempt.mkdir())
+        val tmp=File(attempt,"staged.apk");val apk=File(attempt,"HatchTracker.apk")
         var c:HttpURLConnection?=null
+        var completed=false
         try{
             var url=URL(r.url);var redirected=0
             while(true){
@@ -83,16 +91,17 @@ class UpdateClient(private val context:Context){
                     c.disconnect();c=null;require(++redirected<=5);url=URL(url,next)
                 }else {require(status==200){"Download HTTP "+status};break}
             }
-            val md=MessageDigest.getInstance("SHA-256");var size=0L
+            val md=MessageDigest.getInstance("SHA-256");var size=0L;var lastReport=0L
+            progress(0,r.size)
             c!!.inputStream.use{i->tmp.outputStream().use{o->val b=ByteArray(65536)
-                while(true){currentCoroutineContext().ensureActive();val n=i.read(b);if(n<0)break;size+=n;require(size<=r.size){"APK exceeds published size"};md.update(b,0,n);o.write(b,0,n);progress(size,r.size)}
+                while(true){currentCoroutineContext().ensureActive();val n=i.read(b);if(n<0)break;size+=n;require(size<=r.size){"APK exceeds published size"};md.update(b,0,n);o.write(b,0,n);val now=android.os.SystemClock.elapsedRealtime();if(size==r.size||now-lastReport>=100){progress(size,r.size);lastReport=now}}
                 o.fd.sync()
             }}
             require(size==r.size&&md.digest().joinToString(""){"%02x".format(it.toInt() and 255)}.equals(r.sha256,true)){"APK digest or size mismatch"}
             validatePackage(tmp,r)
             require(check()==p){"Release changed during download"}
-            if(apk.exists())check(apk.delete())
-            check(tmp.renameTo(apk));return apk
-        }finally{c?.disconnect();tmp.delete()}
+            currentCoroutineContext().ensureActive()
+            check(tmp.renameTo(apk));completed=true;apk
+        }finally{c?.disconnect();tmp.delete();if(!completed)attempt.deleteRecursively()}
     }
 }

@@ -22,6 +22,11 @@ import java.io.File
     var progress by remember{mutableFloatStateOf(0f)}
     var downloading by remember{mutableStateOf(false)}
     var job by remember{mutableStateOf<Job?>(null)}
+    if(!AppCoreInstallation.configured()){
+        Text(tr("تكامل AppCore غير مفعّل في نسخة الاختبار المحلية.","AppCore integration is not enabled in this local QA build."))
+        return
+    }
+    androidx.activity.compose.BackHandler(enabled=running){if(downloading)job?.cancel()}
     Button(enabled=!running,onClick={
         running=true;offered=null;message=""
         job=scope.launch{try{
@@ -51,7 +56,9 @@ import java.io.File
                         scope.launch{progress=(n.toDouble()/total.toDouble()).toFloat()}
                     }}
                     val uri=FileProvider.getUriForFile(context,context.packageName+".files",file)
-                    context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                    ensureActive()
+                    require(withContext(Dispatchers.IO){engine.check()}==p){"Release distribution changed before installation"}
+                    context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").apply{clipData=android.content.ClipData.newRawUri(file.name,uri);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)})
                     message=tr("تم التحقق من الحزمة. أكمل التثبيت من نافذة النظام.","APK verified. Complete installation in Android.")
                 }catch(e:CancellationException){message=tr("تم إلغاء التنزيل","Download cancelled");throw e}
                 catch(e:Exception){message=e.localizedMessage?:tr("تعذر تنزيل التحديث","Update download failed")}
