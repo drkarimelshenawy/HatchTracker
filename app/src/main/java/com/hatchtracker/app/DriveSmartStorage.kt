@@ -108,7 +108,7 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
     }
     data class Root(val id:String,val path:String)
     private fun root(create:Boolean):Root?{
-        val myRoot=get("root").getString("id")
+        val myRoot="root"
         val direct=one(childFolders(myRoot,"HatchTracker"))
         val docs=childFolders(myRoot,"Documents")
         val fallback=one(docs.flatMap{childFolders(it.getString("id"),"HatchTracker")})
@@ -141,7 +141,7 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
             val name=f.getString("name")
             require(name.endsWith(".htb"))
             SmartBackupEntry(f.getString("id"),name,runCatching{Instant.parse(f.getString("modifiedTime")).toEpochMilli()}.getOrDefault(0),path,true,
-                prop(f,"htRev").ifBlank{null},prop(f,"htHash").ifBlank{null})
+                prop(f,"htRev").ifBlank{null},prop(f,"htHash").ifBlank{null},account.uid)
         }.sortedByDescending{it.modified}
     }
     fun backups():List<SmartBackupEntry>{
@@ -195,7 +195,7 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         return checkUploaded(result.getString("id"),file)
     }
     fun inspect(entry:SmartBackupEntry,password:String?):BackupArchive.Preview{
-        check(entry.cloud)
+        check(entry.cloud&&entry.ownerUid==account.uid)
         val meta=get(entry.id)
         check(!meta.optBoolean("trashed")&&meta.optString("size").toLongOrNull()?.let{it in 1..(610L*1024*1024)}==true)
         val tmp=File.createTempFile("ht-drive-", ".htb",c.cacheDir)
@@ -219,13 +219,13 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         val name="HatchTracker-Backup-"+stamp+"-"+hash.take(16)+".htb"
         val existing=one(list(q(parent)+" in parents and name = "+q(name)))
         if(existing!=null){
-            val entry=SmartBackupEntry(existing.getString("id"),name,System.currentTimeMillis(),root.path+"/Backups",true,hash=hash)
+            val entry=SmartBackupEntry(existing.getString("id"),name,System.currentTimeMillis(),root.path+"/Backups",true,hash=hash,ownerUid=account.uid)
             val check=inspect(entry,password);check.close();return entry
         }
         val file=SmartArchives.create(c,w,password)
         try{
             val f=upload(parent,name,JSONObject().put("htKind","backup").put("htHash",hash),file)
-            return SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Backups",true,hash=hash)
+            return SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Backups",true,hash=hash,ownerUid=account.uid)
         }finally{file.delete()}
     }
     fun publish(w:Workspace,password:String,parentRevision:String?):Revision{
@@ -238,7 +238,7 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         val file=SmartArchives.create(c,w,password)
         try{
             val f=upload(data,name,meta,file)
-            return Revision(SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Data",true,revision,hash),parentRevision)
+            return Revision(SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Data",true,revision,hash,account.uid),parentRevision)
         }finally{file.delete()}
     }
 }

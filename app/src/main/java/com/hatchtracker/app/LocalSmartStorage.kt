@@ -9,7 +9,7 @@ import java.io.IOException
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-internal data class SmartBackupEntry(val id:String,val name:String,val modified:Long,val path:String,val cloud:Boolean,val revision:String?=null,val hash:String?=null)
+internal data class SmartBackupEntry(val id:String,val name:String,val modified:Long,val path:String,val cloud:Boolean,val revision:String?=null,val hash:String?=null,val ownerUid:String?=null)
 
 /** Use only Android-granted shared directories. Prefer primary:HatchTracker, then Documents/HatchTracker.
  * A grant on Documents permits creation of its HatchTracker child. No broad storage permission. */

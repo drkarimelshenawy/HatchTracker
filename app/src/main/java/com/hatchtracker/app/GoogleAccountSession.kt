@@ -57,6 +57,7 @@ internal object GoogleAccountSession {
         return current(activity)?:error("Verified Google account unavailable")
     }
     suspend fun signOut(c:Context){
+        SmartStoragePrefs.unlink(c)
         if(available())auth(c).signOut()
         CredentialManager.create(c).clearCredentialState(ClearCredentialStateRequest())
     }

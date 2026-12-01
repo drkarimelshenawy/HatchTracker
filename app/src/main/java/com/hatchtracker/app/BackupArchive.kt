@@ -64,9 +64,8 @@ class BackupArchive(private val context:Context){
             return Preview(w,dir)
         }catch(e:Exception){dir.deleteRecursively();throw e}
     }
-    fun restore(preview:Preview,store:WorkspaceStore){
-        // A failed restore can leave only unreferenced local files, never a half-restored workspace.
-        check(store.read().pristine()&&MasterWorkbook(context).bound()==null){"Restore requires empty unbound workspace"}
+    internal fun stageMedia(preview:Preview){
+        // Stage only verified immutable files; an existing different file is never overwritten.
         preview.workspace.attachments.forEach{a->
             val target=attachmentStore.file(a)
             if(target.exists()){attachmentStore.verified(a)}
@@ -78,6 +77,10 @@ class BackupArchive(private val context:Context){
             }
         }
         preview.workspace.profile.media().forEach{id->profileMedia.put(id,File(preview.directory,id+".png").readBytes())}
+    }
+    fun restore(preview:Preview,store:WorkspaceStore){
+        check(store.read().pristine()&&MasterWorkbook(context).bound()==null){"Restore requires empty unbound workspace"}
+        stageMedia(preview)
         store.restoreEmpty(preview.workspace)
     }
 }

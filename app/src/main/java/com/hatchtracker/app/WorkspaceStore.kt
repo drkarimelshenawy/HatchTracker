@@ -40,14 +40,14 @@ class WorkspaceStore(private val context:Context){
                 a.copy(verifiedTree=known[a.id]?.verifiedTree) else a
         })
         write(merged)
-        if(schedule) SyncWorker.enqueue(context)
+        if(schedule){SyncWorker.enqueue(context);SmartStorageWorker.enqueue(context)}
         Unit
     }
     /** Commit each staged file independently so a later import failure cannot discard earlier references. */
     fun appendAttachment(a:Attachment):Workspace=synchronized(lock){
         val current=read()
         val next=current.addAttachment(a)
-        if(next!=current){write(next);SyncWorker.enqueue(context)}
+        if(next!=current){write(next);SyncWorker.enqueue(context);SmartStorageWorker.enqueue(context)}
         next
     }
     fun restoreEmpty(w:Workspace)=MasterWorkbook(context).withUnbound{
