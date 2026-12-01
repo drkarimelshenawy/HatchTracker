@@ -32,14 +32,13 @@ import kotlinx.coroutines.*
             (ctx.contentResolver.openInputStream(uri)?:error("No input stream")).use{engine.inspect(it)}
         }}catch(e:Exception){message=e.localizedMessage?:"Invalid backup"}finally{busy=false}}}
     }
-    OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Text(tr("النسخ الاحتياطي الكامل","Full backup"),style=MaterialTheme.typography.titleMedium)
+    FormGroup(tr("النسخ الاحتياطي الكامل","Full backup")){
         Text(tr("يشمل البيانات والمرفقات. الملف غير مشفر؛ احفظه في مكان خاص.","Includes data and attachments. Not encrypted; keep it in private storage."))
         Button(enabled=!busy,onClick={export.launch("HatchTracker-Backup-"+java.time.LocalDate.now()+".zip")},modifier=Modifier.fillMaxWidth()){Text(tr("إنشاء نسخة احتياطية","Create backup"))}
         OutlinedButton(enabled=!busy,onClick={restorePicker.launch(arrayOf("application/zip","application/octet-stream"))},modifier=Modifier.fillMaxWidth()){Text(tr("استعادة نسخة احتياطية","Restore backup"))}
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(message.isNotBlank())Text(message)
-    }}
+    }
     preview?.let{p->AlertDialog(onDismissRequest={if(!busy)preview=null},title={Text(tr("استعادة النسخة؟","Restore backup?"))},
         text={Text(tr("عدد السجلات: ","Records: ")+p.workspace.records.size+"\n"+tr("المرفقات: ","Attachments: ")+p.workspace.attachments.size+"\n"+tr("الاستعادة لمساحة فارغة فقط.","Restore into an empty workspace only."))},
         confirmButton={TextButton(enabled=!busy,onClick={busy=true;scope.launch{try{withContext(Dispatchers.IO){engine.restore(p,store)};message=tr("تمت الاستعادة محليًا","Restored locally");preview=null}catch(e:Exception){message=e.localizedMessage?:"Restore failed"}finally{busy=false}}}){Text(tr("استعادة","Restore"))}},

@@ -116,8 +116,9 @@ class MainActivity : ComponentActivity() {
                     Text("${p.step+1} / 6")
                     TextButton(onClick={save(p.copy(completed=true))}) {Text(tr("تخطي الإعداد","Skip setup"))}
                 }
+                LinearProgressIndicator(progress={ (p.step+1)/6f },modifier=Modifier.fillMaxWidth().height(5.dp))
                 when(p.step) {
-                    0 -> { BrandLogo(); Heading("HatchTracker"); Text(tr("مرحبًا بك في إدارة عمليات تحصين الدواجن","Welcome to poultry vaccination management")) }
+                    0 -> { BrandLogo(); PageHeading("HatchTracker",tr("مرحبًا بك في إدارة عمليات تحصين الدواجن","Welcome to poultry vaccination management")); FormGroup(tr("مساحة عملك","Your workspace")){DetailLine(tr("السجلات","Records"),tr("تسجيل ومتابعة","Track & manage"));HatchDivider();DetailLine(tr("التقارير","Reports"),"Excel / PDF");HatchDivider();DetailLine(tr("التخزين","Storage"),tr("بياناتك تحت سيطرتك","Your data, your choice"))} }
                     1 -> { Heading(tr("اختر لغتك","Choose your language"))
                         Option("العربية",p.arabic){save(p.copy(arabic=true))}
                         Option("English",!p.arabic){save(p.copy(arabic=false))} }
@@ -170,7 +171,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     "storage" -> {
-                        Heading(tr("البيانات والتخزين","Data & storage"))
+                        PageHeading(tr("البيانات والتخزين","Data & storage"),tr("إدارة الملفات والنسخ والاستعادة","Manage files, backups and recovery"))
                         StorageOptions(p,save,::choose)
                         WorkbookSettings(workspaceStore,p.arabic)
                         RecoveryPanel(workspaceStore,p.arabic)
@@ -178,16 +179,18 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     "personalization" -> {
-                        Heading(tr("التخصيص","Personalization"))
-                        Option("العربية",p.arabic){save(p.copy(arabic=true))}
-                        Option("English",!p.arabic){save(p.copy(arabic=false))}
-                        AppearanceOptions(p,save)
+                        PageHeading(tr("التخصيص","Personalization"),tr("اضبط تجربة الاستخدام كما تفضل","Make the app work your way"))
+                        FormGroup(tr("اللغة","Language")){
+                            Option("العربية",p.arabic){save(p.copy(arabic=true))}
+                            Option("English",!p.arabic){save(p.copy(arabic=false))}
+                        }
+                        FormGroup(tr("المظهر","Appearance")){AppearanceOptions(p,save)}
                         ReportPreferencesPanel(p.arabic)
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     "notifications" -> {
-                        Heading(tr("الإشعارات","Notifications"))
-                        AppCoreNotificationSettings(p.arabic)
+                        PageHeading(tr("الإشعارات","Notifications"),tr("تحكم في رسائل التطبيق","Manage app messages"))
+                        FormGroup(tr("إعدادات الإشعارات","Notification settings")){AppCoreNotificationSettings(p.arabic)}
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     "profile" -> {
@@ -205,9 +208,11 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     "updates" -> {
-                        Heading(tr("التحقق من التحديثات","Check for updates"))
-                        Text(tr("الإصدار الحالي","Installed version")+": "+BuildConfig.VERSION_NAME)
-                        AppCoreUpdatePanel(p.arabic)
+                        PageHeading(tr("التحقق من التحديثات","Check for updates"),tr("تحديث آمن عند توفر إصدار معتمد","Safe updates when approved releases are available"))
+                        FormGroup(tr("الإصدار","Version")){
+                            DetailLine(tr("الإصدار الحالي","Installed version"),BuildConfig.VERSION_NAME)
+                            AppCoreUpdatePanel(p.arabic)
+                        }
                         TextButton(onClick={page="settings"}){Text(tr("رجوع","Back"))}
                     }
                     else -> {
@@ -240,8 +245,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 @Composable private fun Option(value:String, selected:Boolean, action:()->Unit) {
-    OutlinedButton(onClick=action,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)){
-        Text(value,modifier=Modifier.weight(1f)); RadioButton(selected=selected,onClick=null)
+    Surface(onClick=action,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),color=if(selected)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant){
+        Row(Modifier.heightIn(min=50.dp).padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+            Text(value,modifier=Modifier.weight(1f),color=if(selected)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+            RadioButton(selected=selected,onClick=null)
+        }
     }
 }
 @Composable private fun AppearanceOptions(p:Preferences,save:(Preferences)->Unit) {
@@ -252,9 +260,7 @@ class MainActivity : ComponentActivity() {
     fun tr(a:String,b:String)=if(p.arabic)a else b
     StorageKind.entries.forEach { kind ->
         val s=if(kind==StorageKind.EXCEL)p.excel else p.attachments
-        OutlinedCard(shape=RoundedCornerShape(14.dp)) {
-            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                Text(if(kind==StorageKind.EXCEL)tr("ملفات Excel","Excel files") else tr("الصور والمرفقات","Photos and attachments"))
+        FormGroup(if(kind==StorageKind.EXCEL)tr("ملفات Excel","Excel files") else tr("الصور والمرفقات","Photos and attachments")) {
                 Option(tr("محلي","Local"),s.target==StorageTarget.LOCAL){save(p.withStorage(kind,StorageChoice()))}
                 Option(tr("مجلد Google Drive / مزود الملفات","Google Drive / document provider"),s.target==StorageTarget.DRIVE){choose(kind)}
                 if(s.target==StorageTarget.DRIVE) {
@@ -262,7 +268,6 @@ class MainActivity : ComponentActivity() {
                     Text(if(authority=="com.google.android.apps.docs.storage")"Google Drive" else tr("مزود ملفات Android","Android document provider"),style=MaterialTheme.typography.bodySmall)
                     Text(tr("تم حفظ اختيار المجلد؛ المزامنة السحابية غير مؤكدة.","Folder selected; cloud sync is not confirmed."),style=MaterialTheme.typography.bodySmall)
                 }
-            }
         }
     }
 }

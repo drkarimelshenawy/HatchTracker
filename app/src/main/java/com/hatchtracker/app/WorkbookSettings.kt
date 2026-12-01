@@ -39,9 +39,7 @@ import kotlinx.coroutines.withContext
             SyncWorker.enqueue(context)
         }
     }
-    OutlinedCard(Modifier.fillMaxWidth()){
-        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text(tr("ملف Excel الأساسي","Primary Excel workbook"),style=MaterialTheme.typography.titleMedium)
+    FormGroup(tr("ملف Excel الأساسي","Primary Excel workbook")){
             Text(if(binding==null)tr("لا يوجد ملف خارجي مرتبط","No external workbook linked") else tr("ملف مرتبط؛ الوصول يتحقق عند المزامنة","Workbook linked; access verified on sync"))
             if(pending)Text(tr("توجد كتابة معلقة محفوظة محليًا","A pending write is retained locally"))
             if(binding!=null&&!engine.matchesSelection(LocalStore(context).read().excel))Text(tr("تغيرت وجهة التخزين. الملف السابق محفوظ ولن يكتب التطبيق فوقه تلقائيًا.","Storage destination changed. The previous workbook is retained and will not be overwritten automatically."))
@@ -54,8 +52,8 @@ import kotlinx.coroutines.withContext
             if(binding!=null&&pending&&!engine.matchesSelection(LocalStore(context).read().excel))OutlinedButton(enabled=!busy,onClick={detach=true},modifier=Modifier.fillMaxWidth()){Text(tr("حفظ الكتابة المعلقة وفصل المرجع القديم","Archive pending write and detach old binding"))}
             if(binding!=null&&!pending)OutlinedButton(enabled=!busy,onClick={detach=true},modifier=Modifier.fillMaxWidth()){Text(tr("فصل المرجع القديم (دون حذف الملف)","Detach old reference (keep file)"))}
             Text(tr("يمكن استعادة بيانات ملف متوافق من خيار الاستعادة. لا تستبدل ملفًا مستخدمًا.","Restore a compatible workbook using the recovery option. Do not replace a used workbook."),style=MaterialTheme.typography.bodySmall)
-            if(message.isNotEmpty())Text(message)
-        }
+            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(message.isNotEmpty())Text(message,style=MaterialTheme.typography.bodySmall)
     }
     if(detach)AlertDialog(onDismissRequest={detach=false},title={Text(tr("فصل الملف السابق؟","Detach previous workbook?"))},
         text={Text(if(pending)tr("سيتم الاحتفاظ بنسخة الكتابة المعلقة والنسخة السابقة داخل التطبيق. لن يتم تعديل الملف الخارجي أو حذفه. اختر مجلدًا مختلفًا للربط الجديد.","The pending write and previous bytes will be archived inside the app. The external file will not be changed or deleted. Use a different folder for the new binding.") else tr("سيتم فصل المرجع فقط دون حذف الملف. في حالة وجود سجلات اختر وجهة مختلفة لمنع إعادة الربط التلقائي.","Only detach the reference; the file will be retained. For a populated workspace select a different destination to avoid automatic rebinding."))},

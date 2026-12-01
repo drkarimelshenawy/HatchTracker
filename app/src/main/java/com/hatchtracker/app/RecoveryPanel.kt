@@ -28,8 +28,12 @@ import java.io.ByteArrayOutputStream
             }
         }catch(e:Exception){message=e.localizedMessage?:"Import failed"}finally{busy=false}}}
     }
-    OutlinedButton(enabled=!busy,onClick={picker.launch(arrayOf(MasterWorkbook.MIME))},modifier=Modifier.fillMaxWidth()){Text(tr("استعادة من ملف Excel متوافق","Restore compatible Excel workbook"))}
-    if(message.isNotBlank())Text(message)
+    FormGroup(tr("استعادة البيانات","Recovery")){
+        Text(tr("استعادة سجل محفوظ من ملف Excel متوافق في مساحة فارغة.","Recover a compatible workbook into an empty workspace."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(enabled=!busy,onClick={picker.launch(arrayOf(MasterWorkbook.MIME))},modifier=Modifier.fillMaxWidth()){Text(tr("استعادة من ملف Excel متوافق","Restore compatible Excel workbook"))}
+        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
+    }
     preview?.let{w->AlertDialog(onDismissRequest={preview=null},title={Text(tr("استعادة البيانات؟","Restore workspace?"))},
         text={Text(tr("السجلات: ","Records: ")+w.records.size+"\n"+tr("الأصناف والعملاء والطرق: ","Catalog entries: ")+w.items.size+"\n"+tr("مراجع المرفقات: ","Attachment references: ")+w.attachments.size+"\n"+tr("الاستعادة في مساحة فارغة فقط؛ الملفات نفسها تحتاج إعادة ربط.","Empty workspace only; attachment files require relinking."))},
         confirmButton={TextButton(enabled=!busy,onClick={preview=null;busy=true;scope.launch{try{withContext(Dispatchers.IO){store.restoreEmpty(w)};message=tr("تمت استعادة البيانات المحلية","Local data restored")}catch(e:Exception){message=e.localizedMessage?:"Restore failed"}finally{busy=false}}}){Text(tr("استعادة","Restore"))}},

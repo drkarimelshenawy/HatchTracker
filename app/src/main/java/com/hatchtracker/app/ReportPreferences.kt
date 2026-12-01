@@ -30,7 +30,7 @@ object ReportPreferences{
         }catch(e:Exception){failed=true}finally{saving=false}}
     }
     fun tr(a:String,b:String)=if(ar)a else b
-    Text(tr("تفضيلات التقارير الافتراضية","Default report options"),style=MaterialTheme.typography.titleMedium)
+    FormGroup(tr("تفضيلات التقارير الافتراضية","Default report options")){
     val items=listOf(
         Triple(tr("الملف المهني","Professional identity"),o.identity,{v:Boolean->set(o.copy(identity=v))}),
         Triple(tr("التقرير التفصيلي","Detailed report"),o.detailed,{v:Boolean->set(o.copy(detailed=v))}),
@@ -38,6 +38,7 @@ object ReportPreferences{
         Triple(tr("مراجع المرفقات","Attachment references"),o.attachmentReferences,{v:Boolean->set(o.copy(attachmentReferences=v))}),
         Triple(tr("شعار الشركة","Company logo"),o.companyLogo,{v:Boolean->set(o.copy(companyLogo=v))}),
         Triple(tr("الصور في PDF","Photos in PDF"),o.photos,{v:Boolean->set(o.copy(photos=v))}))
-    items.forEach{(label,checked,change)->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(checked,change,enabled=loaded&&!saving)}}
+    items.forEachIndexed{index,(label,checked,change)->if(index>0)HatchDivider();Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(checked,change,enabled=loaded&&!saving)}}
     if(failed)Text(tr("تعذر حفظ التفضيلات","Could not save preferences"),color=MaterialTheme.colorScheme.error)
+    }
 }
