@@ -166,6 +166,7 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> {
                         MaintenanceBanner(p.arabic)
+                        BulletinBanner(p.arabic)
                         BrandLogo()
                         Heading("HatchTracker")
                         WorkspaceUI(workspaceStore,p.arabic,workingPage,null,{workingPage="home"},error,{editingWorkspace=it})
