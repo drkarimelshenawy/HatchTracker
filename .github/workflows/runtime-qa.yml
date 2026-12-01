@@ -1,0 +1,68 @@
+name: Android isolated runtime and visual QA
+on:
+  push:
+    branches: ['feat/initial-foundation']
+    paths:
+      - 'app/src/androidTest/**'
+      - '.github/workflows/runtime-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build Android test packages
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Start isolated Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          SDK="${ANDROID_HOME}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          AV="$SDK/cmdline-tools/latest/bin/avdmanager"
+          "$SM" "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          echo no | "$AV" create avd -n hatch-qa -k "system-images;android-35;google_apis;x86_64" --force
+          nohup "$SDK/emulator/emulator" -avd hatch-qa -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 240 adb wait-for-device
+          timeout 240 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == "1" ]]; do sleep 3; done'
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+      - name: Run isolated device tests without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          adb shell svc wifi disable
+          adb shell svc data disable
+          gradle --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.qaIsolatedEmulator=true
+      - name: Collect runtime evidence
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p runtime-evidence
+          adb pull /sdcard/Android/data/com.hatchtracker.app/files/qa runtime-evidence/ || true
+          adb logcat -d -t 500 > runtime-evidence/logcat.txt || true
+          cp "$RUNNER_TEMP/emulator.log" runtime-evidence/ || true
+          adb emu kill || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HatchTracker-runtime-evidence
+          path: |
+            runtime-evidence/
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+          if-no-files-found: warn
