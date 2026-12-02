@@ -22,6 +22,16 @@ internal object DriveRecovery {
             }
         }
     }
+    /** Journal the reservation before issuing any mutation; an acknowledged creation
+     * can be recovered after process death without reusing a new ID. */
+    fun reserve(read:()->String?,generate:()->String,save:(String)->Unit):String{
+        return read()?:generate().also{save(it)}
+    }
+    fun <T:Any> createOrRecover(read:()->T?,create:()->T):T{
+        return read()?:try{create()}catch(e:DriveServiceFailure){
+            if(e.status==409)read()?:throw e else throw e
+        }
+    }
     fun key(vararg parts:String):String{
         val md=MessageDigest.getInstance("SHA-256")
         parts.forEach{val b=it.toByteArray(Charsets.UTF_8);md.update(java.nio.ByteBuffer.allocate(4).putInt(b.size).array());md.update(b)}

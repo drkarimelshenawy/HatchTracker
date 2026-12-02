@@ -74,12 +74,11 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
     private fun stableId(parent:String,name:String):String{
         active()
         val key=DriveRecovery.key(account.uid,parent,name)
-        return journal.getString(key,null)?:run{
-            val id=json(API+"/files/generateIds?count=1&space=drive&type=files").getJSONArray("ids").getString(0)
-            require(id.matches(Regex("[A-Za-z0-9_-]{1,256}")))
-            check(journal.edit().putString(key,id).commit())
-            id
-        }
+        return DriveRecovery.reserve(
+            read={journal.getString(key,null)},
+            generate={json(API+"/files/generateIds?count=1&space=drive&type=files").getJSONArray("ids").getString(0).also{require(it.matches(Regex("[A-Za-z0-9_-]{1,256}")))}},
+            save={check(journal.edit().putString(key,it).commit())}
+        )
     }
     private fun existingId(id:String):JSONObject?=try{get(id)}catch(e:DriveServiceFailure){if(e.status==404)null else throw e}
     private fun checkIdentity(f:JSONObject,id:String,parent:String,name:String,mime:String,properties:JSONObject):JSONObject{
@@ -147,7 +146,7 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
             .put("appProperties",properties)
         if(star)body.put("starred",true).put("folderColorRgb","#16a765").put("description","HatchTracker work files and backups. Keep this folder to restore your data.")
         return safe{
-            val found=existingId(id)?:try{json(API+"/files?fields="+encode(FIELDS),body)}catch(e:DriveServiceFailure){if(e.status==409)existingId(id)?:throw e else throw e}
+            val found=DriveRecovery.createOrRecover({existingId(id)},{json(API+"/files?fields="+encode(FIELDS),body)})
             checkIdentity(found,id,parent,name,FOLDER,properties)
         }
     }
@@ -260,7 +259,7 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         val id=stableId(parent,name)
         return safe{
             // Recover a completed create by its reserved ID, including after lost responses or process death.
-            val found=existingId(id)?:try{uploadReserved(id,parent,name,properties,file,mime)}catch(e:DriveServiceFailure){if(e.status==409)existingId(id)?:throw e else throw e}
+            val found=DriveRecovery.createOrRecover({existingId(id)},{uploadReserved(id,parent,name,properties,file,mime)})
             checkIdentity(found,id,parent,name,mime,properties)
         }
     }
@@ -331,14 +330,15 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         val hash=SmartArchives.hash(w)
         val revision=DriveRecovery.revision(SmartStoragePrefs.deviceIdentity(c),hash,parents)
         val name="HatchTracker-Sync-"+revision+".htb"
-        val meta=JSONObject().put("htKind","sync").put("htRev",revision).put("htHash",hash).put("htParent",parents.firstOrNull().orEmpty())
-        parents.drop(1).forEachIndexed{i,parent->meta.put("htParent"+(i+2),parent)}
+        val orderedParents=parents.sorted()
+        val meta=JSONObject().put("htKind","sync").put("htRev",revision).put("htHash",hash).put("htParent",orderedParents.firstOrNull().orEmpty())
+        orderedParents.drop(1).forEachIndexed{i,parent->meta.put("htParent"+(i+2),parent)}
         val file=SmartArchives.create(c,w,password)
         try{
             val f=upload(data,name,meta,file)
             val entry=SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Data",true,revision,hash,account.uid)
             inspect(entry,password).close()
-            return Revision(entry,parents)
+            return Revision(entry,orderedParents)
         }finally{file.delete()}
     }
 }

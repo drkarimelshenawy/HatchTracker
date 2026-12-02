@@ -23,6 +23,37 @@ class DriveRecoveryTest {
         val failures=listOf(DriveConsentRequired(),DriveServiceFailure(DriveFailureKind.CONFIGURATION,403),SmartStorageConflict())
         failures.forEach{failure->var calls=0;try{DriveRecovery.execute({fail("Unexpected renewal")},{fail("Unexpected wait")}){calls++;throw failure};fail("Expected failure")}catch(e:Exception){assertSame(failure,e)};assertEquals(1,calls)}
     }
+    @Test fun lostCreateResponseUsesSameReservationAndRecoversExistingObject(){
+        var journal:String?=null
+        var generated=0
+        var creates=0
+        var stored:String?=null
+        fun attempt():String{
+            val id=DriveRecovery.reserve({journal},{generated++;"drive-id"},{journal=it})
+            return DriveRecovery.createOrRecover({stored},{
+                creates++;stored=id
+                throw java.net.SocketTimeoutException("lost response")
+            })
+        }
+        assertEquals("drive-id",DriveRecovery.execute({fail("Unexpected renewal")},{}){attempt()})
+        assertEquals(1,generated);assertEquals(1,creates)
+        assertEquals("drive-id",attempt())
+        assertEquals(1,creates)
+    }
+    @Test fun conflictAfterSuccessfulCreateReadsExistingById(){
+        var reads=0;var creates=0
+        val found=DriveRecovery.createOrRecover({if(reads++==0)null else "reserved-id"},{
+            creates++;throw DriveServiceFailure(DriveFailureKind.OTHER,409)
+        })
+        assertEquals("reserved-id",found);assertEquals(1,creates);assertEquals(2,reads)
+    }
+    @Test fun reserveFailsBeforeMutationIfJournalCannotBeWritten(){
+        var creates=0
+        try{
+            DriveRecovery.reserve({null},{"id"},{throw IllegalStateException("journal unavailable")})
+            creates++;fail("Expected journal failure")
+        }catch(e:IllegalStateException){assertEquals(0,creates)}
+    }
     @Test fun stableKeysAndRevisionIdentity(){
         assertEquals(DriveRecovery.key("a","b"),DriveRecovery.key("a","b"))
         assertNotEquals(DriveRecovery.key("ab","c"),DriveRecovery.key("a","bc"))
