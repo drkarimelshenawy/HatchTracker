@@ -18,3 +18,6 @@ Notice-receipt policy lookup uses bounded connection/read timeouts on the existi
 
 ## 05 — adaptive engineer name in compact header
 Preserve official light/dark logo at 40 dp, 22 sp English wordmark physically left, 48 dp theme toggle physically right. Replace bare engineer label with a low-contrast rounded outlined card; intrinsic measured text width, not a fixed-width chip. Measure wordmark/name with Compose text measurement and respect font scale; keep one row when the entire name fits, otherwise move the name to a second right-aligned row and allow wrapping instead of hiding it. No empty card when profile is unset. No change to profile data, navigation or application functions. Visual QA on narrow screens, long Arabic/English names and large text remains required. No APK or separate CI run for this UI-only amendment.
+
+## Release candidate 1.1.4 / Build 6
+Owner approved consolidated build, original-key signing and acceptance preparation. All five amendments retained. Added isolated encrypted archive restore and adaptive header instrumentation; physical Google/FCM acceptance remains separate. Publication is prepared but gated by explicit device acceptance; AppCore distribution is not activated.

@@ -146,4 +146,29 @@ class StorageDeviceTest {
             File(output,"qa-sample-report.xlsx").writeBytes(Workbook.make(withFile,withFile.records,true,ReportOptions(),"2026-12-01",ReportMedia.logo(ctx,withFile,ReportOptions())))
         }finally{f.parentFile?.deleteRecursively();a.clean();b.clean()}
     }
+    @Test fun encryptedPortableArchiveRestoreAndWrongPassword(){
+        guard()
+        val a=Isolated(ctx);val b=Isolated(ctx)
+        val payload="HatchTracker isolated synthetic attachment".toByteArray()
+        val (f,uri)=document("qa.txt",payload)
+        var archive:File?=null
+        try{
+            val w=fixture()
+            val attachment=AttachmentStore(a).stage(uri,w.records.first())
+            val data=w.addAttachment(attachment)
+            val store=WorkspaceStore(a);store.replace(store.read(),data,false)
+            val password="QA-only-passphrase-2026"
+            val encrypted=SmartArchives.create(a,data,password);archive=encrypted
+            assertTrue(encrypted.length()>0)
+            rejected{SmartArchives.inspect(b,encrypted,"wrong-password").close()}
+            assertTrue(WorkspaceStore(b).read().pristine())
+            val preview=SmartArchives.inspect(b,encrypted,password)
+            try{
+                assertEquals(SmartArchives.hash(data),SmartArchives.hash(preview.workspace))
+                BackupArchive(b).restore(preview,WorkspaceStore(b))
+            }finally{preview.close()}
+            assertEquals(SmartArchives.hash(data),SmartArchives.hash(WorkspaceStore(b).read()))
+            assertArrayEquals(payload,AttachmentStore(b).verified(attachment).readBytes())
+        }finally{archive?.delete();f.parentFile?.deleteRecursively();a.clean();b.clean()}
+    }
 }
