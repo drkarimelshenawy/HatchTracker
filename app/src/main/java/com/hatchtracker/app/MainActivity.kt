@@ -40,18 +40,21 @@ import kotlinx.coroutines.flow.collectLatest
 class MainActivity : ComponentActivity() {
     private var updateForeground by mutableStateOf(false)
     private var updateTap by mutableStateOf<Long?>(null)
+    private var dailyWorkTap by mutableStateOf(false)
+    private fun acceptDailyWorkIntent(source:Intent?){if(source?.action==DailyReminder.OPEN){dailyWorkTap=true;source.action=null;source.data=null}}
     private fun acceptUpdateIntent(source:Intent?){
         if(source?.action==UpdateNoticeCenter.OPEN){
             updateTap=UpdateNoticeCenter.tapCode(this,source)
             source.action=null;source.data=null
         }
     }
-    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);acceptUpdateIntent(intent)}
-    override fun onSaveInstanceState(outState:Bundle){updateTap?.let{outState.putLong("pendingUpdateTap",it)};super.onSaveInstanceState(outState)}
+    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);acceptUpdateIntent(intent);acceptDailyWorkIntent(intent)}
+    override fun onSaveInstanceState(outState:Bundle){updateTap?.let{outState.putLong("pendingUpdateTap",it)};outState.putBoolean("pendingDailyWorkTap",dailyWorkTap);super.onSaveInstanceState(outState)}
     override fun onPause(){updateForeground=false;super.onPause()}
     override fun onResume() {
         super.onResume()
         updateForeground=true
+        runCatching{DailyReminder.refresh(this)}
         AppCoreInstallation.refresh(this)
         RegisteredAccountWorker.enqueue(this)
         SmartStorageWorker.enqueue(this)
@@ -60,6 +63,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         updateTap=savedInstanceState?.getLong("pendingUpdateTap",0L)?.takeIf{it>0}
         acceptUpdateIntent(intent)
+        dailyWorkTap=savedInstanceState?.getBoolean("pendingDailyWorkTap")?:false
+        acceptDailyWorkIntent(intent)
         AccountAppAttestation.install()
         val store = LocalStore(this)
         SyncWorker.install(this)
@@ -67,6 +72,9 @@ class MainActivity : ComponentActivity() {
         SmartStorageWorker.install(this)
         setContent {
             var p by remember { mutableStateOf(store.read()) }
+            val existingAtLaunch=remember{p.completed}
+            var reminderOffer by rememberSaveable{mutableStateOf(existingAtLaunch&&!DailyReminder.offered(this@MainActivity)&&!dailyWorkTap)}
+            var reminderSettingsRoute by rememberSaveable{mutableIntStateOf(0)}
             var error by remember { mutableStateOf<String?>(null) }
             val updateScope=rememberCoroutineScope()
             val updates=remember{HatchUpdateSession(this@MainActivity,updateScope)}
@@ -94,7 +102,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             fun save(value: Preferences) {
-                try { store.save(value); p = value; SyncWorker.enqueue(this) }
+                try { store.save(value); if(!p.completed&&value.completed)DailyReminder.markOffered(this); p = value; SyncWorker.enqueue(this) }
                 catch (e: Exception) { error = e.localizedMessage ?: "Storage error" }
             }
             val dark = when(p.appearance) {
@@ -113,7 +121,11 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalConfiguration provides localized,LocalLayoutDirection provides if (p.arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                 MaterialTheme(colorScheme = colors, typography=hatchTypography(),shapes=Shapes(small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(22.dp))) {
                     Surface(Modifier.fillMaxSize(), color = colors.background) {
-                        FoundationScreen(p, ::save, store, { error = it },updates,updateRoute)
+                        FoundationScreen(p, ::save, store, { error = it },updates,updateRoute,reminderSettingsRoute)
+                        if(p.completed&&reminderOffer&&updateForeground&&!dailyWorkTap){
+                            fun dismissOffer(){DailyReminder.markOffered(this@MainActivity);reminderOffer=false}
+                            AlertDialog(onDismissRequest={dismissOffer()},title={Text(if(p.arabic)"تذكير تسجيل العمل اليومي" else "Daily work reminder")},text={Text(if(p.arabic)"هل ترغب في تذكير يومي بتسجيل بيانات عملك؟" else "Would you like a daily reminder to record your work?")},confirmButton={TextButton(onClick={dismissOffer();reminderSettingsRoute++}){Text(if(p.arabic)"ضبط التذكير" else "Set reminder")}},dismissButton={TextButton(onClick={dismissOffer()}){Text(if(p.arabic)"ليس الآن" else "Not now")}})
+                        }
                         if(p.completed&&updateForeground)HatchUpdateDialog(p.arabic,updates)
                         error?.let { message ->
                             AlertDialog(onDismissRequest={error=null}, title={Text(if(p.arabic) "تعذر إتمام العملية" else "Could not complete")},
@@ -125,7 +137,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Composable private fun FoundationScreen(p: Preferences, save: (Preferences)->Unit, store: LocalStore, error:(String)->Unit,updates:HatchUpdateSession,updateRoute:Int) {
+    @Composable private fun FoundationScreen(p: Preferences, save: (Preferences)->Unit, store: LocalStore, error:(String)->Unit,updates:HatchUpdateSession,updateRoute:Int,reminderSettingsRoute:Int) {
         fun tr(ar: String,en: String) = if(p.arabic) ar else en
         var page by rememberSaveable { mutableStateOf("home") }
         var accountFromBackup by rememberSaveable{mutableStateOf(false)}
@@ -152,6 +164,8 @@ class MainActivity : ComponentActivity() {
         var editingWorkspace by remember { mutableStateOf(false) }
         var addRequested by rememberSaveable{mutableStateOf(false)}
         LaunchedEffect(updateRoute){if(updateRoute>0&&p.completed){directory=null;editingWorkspace=false;addRequested=false;accountFromBackup=false;page="updates"}}
+        LaunchedEffect(dailyWorkTap,p.completed,editingWorkspace){if(dailyWorkTap&&p.completed){if(!editingWorkspace){directory=null;accountFromBackup=false;page="home";workingPage="home";addRequested=true};dailyWorkTap=false}}
+        LaunchedEffect(reminderSettingsRoute){if(reminderSettingsRoute>0&&p.completed&&!editingWorkspace){directory=null;page="notifications"}}
         val showFab=p.completed&&directory==null&&page=="home"&&!editingWorkspace&&workingPage=="records"
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         if(p.completed&&directory==null&&page in listOf("home","settings")&&!editingWorkspace){
@@ -179,7 +193,7 @@ class MainActivity : ComponentActivity() {
                     1 -> { Heading(tr("بياناتك السابقة","Your previous data")); SmartStoragePanel(p.arabic,"discover",onAccount={save(p.copy(step=0))},onStorageChanged={save(store.read())}) }
                     2 -> { ProfilePanel(workspaceStore,p.arabic,error,onSaved={save(p.advance())}) }
                     3 -> { Heading(tr("حفظ بياناتك","Keep your data")); SmartStoragePanel(p.arabic,"setup",onAccount={save(p.copy(step=0))},onStorageChanged={save(store.read())}) }
-                    4 -> { Heading(tr("ابقَ على اطلاع","Stay informed")); Text(tr("فعّل الإشعارات لتلقي التنبيهات المهمة. يمكنك تغيير اختيارك لاحقًا.","Enable notifications for important messages. Change your choice anytime.")); AppCoreNotificationSettings(p.arabic) }
+                    4 -> { Heading(tr("ابقَ على اطلاع","Stay informed")); Text(tr("فعّل الإشعارات لتلقي التنبيهات المهمة. يمكنك تغيير اختيارك لاحقًا.","Enable notifications for important messages. Change your choice anytime.")); AppCoreNotificationSettings(p.arabic); DailyReminderPanel(p.arabic,compact=true,foreground=updateForeground) }
                     else -> Heading(tr("أنت جاهز!","You're ready!"))
                 }
                 if(p.step!=0&&p.step!=2)Button(onClick={save(if(p.step>=4)p.copy(completed=true,step=5) else p.advance())},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){
@@ -255,6 +269,7 @@ class MainActivity : ComponentActivity() {
                     "notifications" -> {
                         PageHeading(tr("الإشعارات","Notifications"),tr("تحكم في رسائل التطبيق","Manage app messages"))
                         AppCoreNotificationSettings(p.arabic)
+                        DailyReminderPanel(p.arabic,foreground=updateForeground)
                         TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }
                     "profile" -> {

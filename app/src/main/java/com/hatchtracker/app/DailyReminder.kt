@@ -57,7 +57,7 @@ internal object DailyReminder {
         val current=p.getLong("next",0L)
         if(force||current==0L){
             cancelAlarm(c,1)
-            val next=DailyReminderPlan.next(cfg,now,p.getString("handled","").orEmpty())
+            val next=DailyReminderPlan.next(cfg,now,listOf(p.getString("handled","").orEmpty(),p.getString("completed","").orEmpty()).firstOrNull{it==now.toLocalDate().toString()}.orEmpty())
             p.edit().putLong("next",next?.toInstant()?.toEpochMilli()?:0).commit()
             if(next!=null){val ms=next.toInstant().toEpochMilli();alarm(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pending(c,ALARM,1,next.toLocalDate().toString(),ms))}
         }
@@ -79,7 +79,7 @@ internal object DailyReminder {
         val now=LocalDate.now()
         p.edit().remove(key).apply{if(!snoozed&&day==now)putString("handled",now.toString())}.commit()
         if(!snoozed)refresh(c)
-        if(day!=now||!allowed(c))return
+        if(day==null||day!=now||!allowed(c))return
         val hasRecords=if(cfg.onlyEmpty)runCatching{WorkspaceStore(c).read().records.any{it.day==now}}.getOrNull() else null
         if(DailyReminderPlan.shouldNotify(cfg,day,now,p.getString("completed","").orEmpty(),hasRecords))post(c,false)
     }
@@ -95,7 +95,7 @@ internal object DailyReminder {
                 alarm(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pending(c,ALARM,2,today,ms,2))
             }
         }else if(i.action==DONE||i.action==NO_WORK){
-            cancelAlarm(c,2);p.edit().putString("completed",today).remove("snoozeAt").commit()
+            cancelAlarm(c,2);p.edit().putString("completed",today).remove("snoozeAt").commit();refresh(c,true)
         }
     }
     @Synchronized fun post(c:Context,test:Boolean):Boolean{
@@ -119,7 +119,7 @@ internal object DailyReminder {
         return try{manager(c).notify(if(test)TEST_ID else ID,n.build());true}catch(_:SecurityException){false}
     }
     private fun pToken(c:Context,token:Long){prefs(c).edit().putLong("noticeToken",token).commit()}
-    @Synchronized fun finishToday(c:Context){cancelAlarm(c,2);manager(c).cancel(ID);prefs(c).edit().putString("completed",LocalDate.now().toString()).remove("snoozeAt").remove("noticeToken").commit()}
+    @Synchronized fun finishToday(c:Context){cancelAlarm(c,2);manager(c).cancel(ID);prefs(c).edit().putString("completed",LocalDate.now().toString()).remove("snoozeAt").remove("noticeToken").commit();refresh(c,true)}
 }
 class DailyReminderReceiver:BroadcastReceiver(){
     companion object {private val executor=Executors.newSingleThreadExecutor()}
