@@ -23,7 +23,7 @@ import java.io.File
 class AdaptiveHeaderDeviceTest {
     @Test fun actualAdaptiveHeaderArabicEnglishLightDark(){
         val inst=InstrumentationRegistry.getInstrumentation()
-        assumeTrue(BuildConfig.DEBUG&&inst.arguments.getString("qaIsolatedEmulator")=="true")
+        assumeTrue(BuildConfig.DEBUG&&InstrumentationRegistry.getArguments().getString("qaIsolatedEmulator")=="true")
         assumeTrue(Build.FINGERPRINT.contains("generic")||Build.MODEL.contains("sdk_gphone")||Build.HARDWARE.contains("ranchu"))
         val device=UiDevice.getInstance(inst)
         val out=checkNotNull(inst.targetContext.getExternalFilesDir("qa"))
