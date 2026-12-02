@@ -2,7 +2,7 @@ package com.hatchtracker.app
 internal data class AppNotice(val id:String,val title:String,val body:String)
 internal object NotificationContract {
     fun parse(data:Map<String,String>,installed:Int):AppNotice? {
-        if(data["projectId"]!="hatchtracker"||installed<1)return null
+        if(data["type"]==UpdateNoticeContract.TYPE||data["projectId"]!="hatchtracker"||installed<1)return null
         val id=data["appcoreNotificationId"]?:return null
         if(!id.matches(Regex("[A-Za-z0-9_-]{1,128}")))return null
         val version=data["versionCode"]?.toIntOrNull()?:return null

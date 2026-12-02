@@ -32,9 +32,22 @@ import java.util.Locale
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
     private var updateForeground by mutableStateOf(false)
+    private var updateTap by mutableStateOf<Long?>(null)
+    private fun acceptUpdateIntent(source:Intent?){
+        if(source?.action==UpdateNoticeCenter.OPEN){
+            updateTap=UpdateNoticeCenter.tapCode(this,source)
+            source.action=null;source.data=null
+        }
+    }
+    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);acceptUpdateIntent(intent)}
+    override fun onSaveInstanceState(outState:Bundle){updateTap?.let{outState.putLong("pendingUpdateTap",it)};super.onSaveInstanceState(outState)}
     override fun onPause(){updateForeground=false;super.onPause()}
     override fun onResume() {
         super.onResume()
@@ -45,6 +58,8 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        updateTap=savedInstanceState?.getLong("pendingUpdateTap",0L)?.takeIf{it>0}
+        acceptUpdateIntent(intent)
         AccountAppAttestation.install()
         val store = LocalStore(this)
         SyncWorker.install(this)
@@ -55,7 +70,30 @@ class MainActivity : ComponentActivity() {
             var error by remember { mutableStateOf<String?>(null) }
             val updateScope=rememberCoroutineScope()
             val updates=remember{HatchUpdateSession(this@MainActivity,updateScope)}
-            LaunchedEffect(updateForeground,p.completed){if(updateForeground&&p.completed)updates.check(false)}
+            var updateRoute by remember { mutableIntStateOf(0) }
+            LaunchedEffect(updateForeground,p.completed){
+                if(updateForeground){
+                    withContext(Dispatchers.IO){UpdateNoticeCenter.reconcileLive(this@MainActivity.applicationContext)}
+                    if(p.completed&&updateTap==null)updates.check(false)
+                }
+            }
+            LaunchedEffect(updateForeground,p.completed,updateTap){
+                val code=updateTap
+                if(updateForeground&&p.completed&&code!=null){
+                    // An explicit tap navigates to the existing update page, but never installs.
+                    updateRoute++
+                    snapshotFlow{updates.busy}.first{!it}
+                    updates.check(true,code)
+                    updateTap=null
+                }
+            }
+            LaunchedEffect(updateForeground,p.completed){
+                if(updateForeground&&p.completed)UpdateNoticeCenter.foregroundEvents.collectLatest{code->
+                    snapshotFlow{updates.busy}.first{!it}
+                    if(updateTap==null&&updates.release?.release?.versionCode!=code)updates.check(true,code)
+                    else if(updateTap==null)updates.reopen()
+                }
+            }
             fun save(value: Preferences) {
                 try { store.save(value); p = value; SyncWorker.enqueue(this) }
                 catch (e: Exception) { error = e.localizedMessage ?: "Storage error" }
@@ -76,7 +114,7 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalConfiguration provides localized,LocalLayoutDirection provides if (p.arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                 MaterialTheme(colorScheme = colors, typography=hatchTypography(),shapes=Shapes(small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(22.dp))) {
                     Surface(Modifier.fillMaxSize(), color = colors.background) {
-                        FoundationScreen(p, ::save, store, { error = it },updates)
+                        FoundationScreen(p, ::save, store, { error = it },updates,updateRoute)
                         if(p.completed&&updateForeground)HatchUpdateDialog(p.arabic,updates)
                         error?.let { message ->
                             AlertDialog(onDismissRequest={error=null}, title={Text(if(p.arabic) "تعذر إتمام العملية" else "Could not complete")},
@@ -88,7 +126,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Composable private fun FoundationScreen(p: Preferences, save: (Preferences)->Unit, store: LocalStore, error:(String)->Unit,updates:HatchUpdateSession) {
+    @Composable private fun FoundationScreen(p: Preferences, save: (Preferences)->Unit, store: LocalStore, error:(String)->Unit,updates:HatchUpdateSession,updateRoute:Int) {
         fun tr(ar: String,en: String) = if(p.arabic) ar else en
         var page by rememberSaveable { mutableStateOf("home") }
         var accountFromBackup by rememberSaveable{mutableStateOf(false)}
@@ -114,6 +152,7 @@ class MainActivity : ComponentActivity() {
         }
         var editingWorkspace by remember { mutableStateOf(false) }
         var addRequested by rememberSaveable{mutableStateOf(false)}
+        LaunchedEffect(updateRoute){if(updateRoute>0&&p.completed){directory=null;editingWorkspace=false;addRequested=false;accountFromBackup=false;page="updates"}}
         val showFab=p.completed&&directory==null&&page=="home"&&!editingWorkspace&&workingPage=="records"
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         if(p.completed&&directory==null&&page in listOf("home","settings")&&!editingWorkspace){

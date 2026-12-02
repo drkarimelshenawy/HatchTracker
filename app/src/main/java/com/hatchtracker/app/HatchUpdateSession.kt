@@ -45,9 +45,9 @@ internal class HatchUpdateSession(private val activity:Activity,private val scop
     fun hide(){visible=false}
     fun reopen(){if(release!=null)visible=true}
     private fun dropFile(){file?.let{f->runCatching{f.delete();f.parentFile?.delete()}};file=null}
-    fun check(manual:Boolean){
+    fun check(manual:Boolean,expected:Long?=null){
         if(!AppCoreInstallation.configured()){if(manual)stage=Stage.UNAVAILABLE;return}
-        if(manual&&busy){reopen();return}
+        if(manual&&busy){if(expected==null)reopen();return}
         if(!gate.allow(SystemClock.elapsedRealtime(),manual,busy))return
         // An automatic check must not interrupt a completed download or active prompt.
         if(!manual&&(visible||file!=null))return
@@ -55,9 +55,14 @@ internal class HatchUpdateSession(private val activity:Activity,private val scop
         job=scope.launch{
             try{
                 val current=withContext(Dispatchers.IO){
-                    if(!manual&&MaintenanceClient(activity.applicationContext).read()?.maintenance==true)null else engine.check()
+                    val policy=engine.check()
+                    UpdateNoticeCenter.reconcile(activity.applicationContext,policy)
+                    val suppressed=!manual&&MaintenanceClient(activity.applicationContext).read()?.maintenance==true
+                    if(suppressed)null else policy
                 }
-                val eligible=current!=null&&AppCoreContract.eligible(current.release,engine.installedCode(),System.currentTimeMillis(),engine.channel)
+                val installed=engine.installedCode()
+                val eligible=current!=null&&AppCoreContract.eligible(current.release,installed,System.currentTimeMillis(),engine.channel)&&
+                    (expected==null||UpdateNoticeContract.matches(expected,current.release,installed,System.currentTimeMillis()))
                 if(!eligible){
                     dropFile();release=null;visible=false
                     stage=if(current?.release?.stopped==true)Stage.STOPPED else Stage.NONE
@@ -65,11 +70,14 @@ internal class HatchUpdateSession(private val activity:Activity,private val scop
                 }
                 val next=requireNotNull(current)
                 if(release!=next){dropFile();bytes.value=Transfer(0,next.release.size)}
+                // Foreground detection also posts one system notification, as explicitly requested.
+                // The same persisted build dedup is used by FCM reception and this UI path.
+                withContext(Dispatchers.IO){UpdateNoticeCenter.postVerified(activity.applicationContext,next)}
                 release=next
                 stage=if(file?.isFile==true)Stage.READY else Stage.AVAILABLE
                 visible=true
             }catch(e:CancellationException){stage=Stage.IDLE;throw e}
-            catch(_:Exception){if(file==null)release=null;stage=Stage.UNAVAILABLE;if(!manual)visible=false}
+            catch(_:Exception){if(expected!=null){dropFile();release=null;visible=false}else if(file==null)release=null;stage=Stage.UNAVAILABLE;if(!manual)visible=false}
         }
     }
     fun download(){

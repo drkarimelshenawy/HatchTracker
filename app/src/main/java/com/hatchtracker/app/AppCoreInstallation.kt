@@ -43,7 +43,7 @@ object AppCoreInstallation {
     @Volatile private var lastAttempt=-600000L
     private var lastEffectivePermission:Boolean?=null
     private const val topic="appcore_v2_hatchtracker_android"
-    private const val channel="ht_updates_v2"
+    internal const val NOTIFICATION_CHANNEL="ht_updates_v2"
     private fun prefs(c:Context)=c.getSharedPreferences("ht_appcore_installation",Context.MODE_PRIVATE)
     fun configured():Boolean=BuildConfig.APPCORE_PILOT&&runCatching{
         FirebaseApp.getInstance().options.projectId=="appcore-2026"
@@ -55,13 +55,14 @@ object AppCoreInstallation {
     fun notificationStatus(c:Context)=prefs(c).getString("push","").orEmpty()
     @Synchronized fun setConsent(c:Context,value:Boolean){
         check(prefs(c).edit().putBoolean("notifications",value).commit())
-        if(!value)c.getSystemService(NotificationManager::class.java).cancelAll()
+        if(!value){c.getSystemService(NotificationManager::class.java).cancelAll();UpdateNoticeCenter.clear(c)}
         refresh(c,true)
     }
     fun refresh(context:Context,force:Boolean=false){
         if(!configured())return
         val now=SystemClock.elapsedRealtime()
         val effectivePermission=enabled(context)
+        if(!effectivePermission)UpdateNoticeCenter.clear(context)
         synchronized(refreshLock){
             // A system permission change must bypass the ordinary foreground throttle.
             val permissionChanged=lastEffectivePermission!=effectivePermission
@@ -73,6 +74,8 @@ object AppCoreInstallation {
         val c=context.applicationContext
         executor.execute{
             try{
+                // Update topic uses existing consent and token lifecycle; opt-out is independent of registry success.
+                syncUpdateTopic(c)
                 val app=FirebaseApp.getInstance()
                 val auth=FirebaseAuth.getInstance(app)
                 val user=auth.currentUser?:Tasks.await(auth.signInAnonymously(),20,TimeUnit.SECONDS).user
@@ -126,8 +129,28 @@ object AppCoreInstallation {
             }
         }
     }
-    private fun createChannel(c:Context){
-        c.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel,"HatchTracker — Updates & News",NotificationManager.IMPORTANCE_DEFAULT))
+    private fun syncUpdateTopic(c:Context){
+        val p=prefs(c)
+        try{
+            val messaging=FirebaseMessaging.getInstance()
+            if(enabled(c)){
+                createChannel(c)
+                messaging.isAutoInitEnabled=true
+                check(p.edit().putBoolean("updateTopicPending",true).commit())
+                Tasks.await(messaging.subscribeToTopic(UpdateNoticeContract.TOPIC),20,TimeUnit.SECONDS)
+                if(!enabled(c)){
+                    Tasks.await(messaging.unsubscribeFromTopic(UpdateNoticeContract.TOPIC),20,TimeUnit.SECONDS)
+                    p.edit().remove("updateTopicPending").apply()
+                }
+            }else if(p.getBoolean("updateTopicPending",false)){
+                messaging.isAutoInitEnabled=false
+                Tasks.await(messaging.unsubscribeFromTopic(UpdateNoticeContract.TOPIC),20,TimeUnit.SECONDS)
+                p.edit().remove("updateTopicPending").apply()
+            }
+        }catch(_:Exception){/* Retry on existing refresh/token/resume path; never block ordinary messages. */}
+    }
+    internal fun createChannel(c:Context){
+        c.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(NOTIFICATION_CHANNEL,"HatchTracker — Updates & News",NotificationManager.IMPORTANCE_DEFAULT))
     }
     @Synchronized fun receive(c:Context,message:RemoteMessage){
         if(!configured()||!enabled(c))return
@@ -140,14 +163,17 @@ object AppCoreInstallation {
         if(!p.edit().putString("seenOrdered",org.json.JSONArray(next).toString()).remove("seen").commit())return
         createChannel(c)
         val open=PendingIntent.getActivity(c,id.hashCode(),Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val n=NotificationCompat.Builder(c,channel).setSmallIcon(R.drawable.ht_notification).setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setAutoCancel(true).setContentIntent(open).build()
+        val n=NotificationCompat.Builder(c,NOTIFICATION_CHANNEL).setSmallIcon(R.drawable.ht_notification).setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setAutoCancel(true).setContentIntent(open).build()
         // Consent can change while validating or journaling a message.
         if(enabled(c))try{NotificationManagerCompat.from(c).notify(id.hashCode(),n)}catch(_:SecurityException){}
     }
 }
 class HatchMessagingService:FirebaseMessagingService(){
     override fun onNewToken(token:String){AppCoreInstallation.refresh(applicationContext,true)}
-    override fun onMessageReceived(message:RemoteMessage){AppCoreInstallation.receive(applicationContext,message)}
+    override fun onMessageReceived(message:RemoteMessage){
+        if(message.data["type"]==UpdateNoticeContract.TYPE)UpdateNoticeCenter.receive(applicationContext,message.data)
+        else AppCoreInstallation.receive(applicationContext,message)
+    }
 }
 @Composable fun AppCoreNotificationSettings(ar:Boolean){
     val c=LocalContext.current
