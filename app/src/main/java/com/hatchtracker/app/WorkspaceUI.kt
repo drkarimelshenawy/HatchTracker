@@ -71,6 +71,8 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     DisposableEffect(Unit){onDispose{editingChanged(false)}}
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
+    val draftStore=remember(context){HatchDraftStore(context)}
+    var draftRevision by remember{mutableIntStateOf(0)}
     LaunchedEffect(store){try{w=withContext(Dispatchers.IO){store.read()}}catch(e:Exception){loadError=true;error(e.localizedMessage?:"Read failed")}}
     LaunchedEffect(store,isEditing){if(!isEditing)while(true){kotlinx.coroutines.delay(2500);try{w=withContext(Dispatchers.IO){store.read()}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){}}}
     fun persist(value:Workspace,after:()->Unit={}){
@@ -161,9 +163,12 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     }
     if(newRecord||edit!=null){
         val current=edit
-        key(editorGeneration) { HatchEditor(value,current,newDate,ar,busy,{r,next,attach->
-            try{persist(value.save(r)){editId=null;newRecord=next;newDateText=r.day.toString();editorGeneration++;if(attach)attachingId=r.id}}catch(e:Exception){error(e.localizedMessage?:"Invalid record")}
-        },{editId=null;newRecord=false},error,{item,done->
+        key(editorGeneration,current?.id) { HatchEditor(value,current,newDate,ar,busy,draftStore,{r,draft,next,attach->
+            try{persist(value.save(r)){
+                runCatching{draftStore.clear(draft)}.onFailure{error(tr("تم حفظ السجل؛ تعذر تنظيف المسودة، ولن يتم تكراره.","Record saved; draft cleanup failed. It will not be duplicated."))}
+                editId=null;newRecord=next;newDateText=r.day.toString();editorGeneration++;draftRevision++;if(attach)attachingId=r.id
+            }}catch(e:Exception){error(e.localizedMessage?:"Invalid record")}
+        },{editId=null;newRecord=false;draftRevision++;editorGeneration++},error,{item,done->
             try{persist(value.save(item)){done(item.id)}}catch(e:Exception){error(e.localizedMessage?:"Invalid item")}
         }) }
         return
@@ -172,6 +177,25 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         page!="records"||search.isBlank()||r.notes.contains(search,true)||r.number.toString()==search.trim()||value.items.any{it.id in listOf(r.customerId,r.methodId,r.hatchId)&&CatalogSearch.normalize(it.name).contains(CatalogSearch.normalize(search))}
     }
     if(page!="home")SectionTitle(if(page=="records")tr("السجلات","Records") else tr("التقارير","Reports"))
+    if(page=="home"||page=="records"){
+        val loaded=remember(draftRevision,editorGeneration,newRecord,editId,value){runCatching{draftStore.list()}}
+        var discardDraft by remember{mutableStateOf<HatchDraft?>(null)}
+        if(loaded.isFailure)Text(tr("تعذر قراءة المسودات. لم يتم حذف أي بيانات.","Could not read drafts. No data was deleted."),color=MaterialTheme.colorScheme.error)
+        loaded.getOrNull().orEmpty().forEach{draft->key(draft.key){
+            val committed=draft.committed(value);val conflict=!committed&&draft.conflicts(value)
+            FormGroup(if(committed)tr("مسودة لسجل محفوظ","Draft for saved record") else if(draft.editId==null)tr("مسودة تسجيل غير مكتملة","Unfinished record draft") else tr("مسودة تعديل سجل","Unfinished record edit")){
+                Text(listOf(draft.day,draft.hatch.text,draft.customer.text,draft.birds).filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.bodyMedium)
+                if(draft.savedAt>0)Text(tr("آخر حفظ تلقائي: ","Last autosave: ")+java.time.Instant.ofEpochMilli(draft.savedAt).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),style=MaterialTheme.typography.bodySmall)
+                if(conflict)Text(tr("تم تغيير السجل الأصلي أو حذفه؛ لن تستبدله المسودة.","Original record changed or was deleted; the draft cannot overwrite it."),color=MaterialTheme.colorScheme.error)
+                if(committed)Text(tr("السجل محفوظ بالفعل؛ يمكن إزالة المسودة بأمان.","The record is already saved; the draft can be removed safely."),style=MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    if(!committed&&!conflict)Button(enabled=!busy,onClick={editorGeneration++;if(draft.editId==null){newDateText=runCatching{LocalDate.parse(draft.day).toString()}.getOrDefault(LocalDate.now().toString());newRecord=true}else editId=draft.editId},modifier=Modifier.weight(1f)){Text(tr("استكمال","Resume"))}
+                    OutlinedButton(enabled=!busy,onClick={discardDraft=draft},modifier=Modifier.weight(1f)){Text(if(committed)tr("إزالة المسودة","Remove draft") else tr("تجاهل المسودة","Discard draft"))}
+                }
+            }
+        }}
+        discardDraft?.let{draft->AlertDialog(onDismissRequest={discardDraft=null},title={Text(tr("حذف المسودة؟","Discard draft?"))},text={Text(tr("لن تتأثر أي سجلات محفوظة.","Saved records will not be affected."))},confirmButton={TextButton(onClick={try{draftStore.clear(draft);draftRevision++;discardDraft=null}catch(e:Exception){error(e.localizedMessage?:"Draft clear failed")}}){Text(tr("حذف المسودة","Discard draft"))}},dismissButton={TextButton(onClick={discardDraft=null}){Text(tr("إلغاء","Cancel"))}})}
+    }
     val today=LocalDate.now()
     val periods=buildList<Triple<String,LocalDate,LocalDate>>{
         add(Triple(tr("اليوم","Today"),today,today))
@@ -469,45 +493,84 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     archive?.let{i->AlertDialog(onDismissRequest={archive=null},title={Text(if(i.archived)tr("استعادة العنصر؟","Restore item?") else tr("أرشفة العنصر؟","Archive item?"))},text={Text(i.name+" — "+tr("السجلات السابقة محفوظة.","Existing records are retained."))},confirmButton={TextButton(enabled=!busy,onClick={save(i.copy(archived=!i.archived)){archive=null}}){Text(tr("تأكيد","Confirm"))}},dismissButton={TextButton(onClick={archive=null}){Text(tr("إلغاء","Cancel"))}})}
 }
 @OptIn(ExperimentalFoundationApi::class)
-@Composable private fun HatchEditor(w:Workspace,old:Hatch?,start:LocalDate,ar:Boolean,busy:Boolean,save:(Hatch,Boolean,Boolean)->Unit,cancel:()->Unit,error:(String)->Unit,addItem:(CatalogItem,(String)->Unit)->Unit){
+@Composable private fun HatchEditor(w:Workspace,old:Hatch?,start:LocalDate,ar:Boolean,busy:Boolean,drafts:HatchDraftStore,save:(Hatch,HatchDraft,Boolean,Boolean)->Unit,cancel:()->Unit,error:(String)->Unit,addItem:(CatalogItem,(String)->Unit)->Unit){
     fun tr(a:String,b:String)=if(ar)a else b
-    val initialDay=(old?.day?:start).toString()
-    val initialNumber=remember(old?.id,start){(old?.number?:w.nextNumber(start)).toString()}
-    val initialAmounts=old?.consumption.orEmpty().mapValues{it.value.toPlainString()}
-    var day by rememberSaveable(old?.id,start.toString()){mutableStateOf(initialDay)}
-    var number by rememberSaveable(old?.id,start.toString()){mutableStateOf(initialNumber)}
-    var hatch by rememberSaveable(old?.id){mutableStateOf(old?.hatchId.orEmpty())}
-    var customer by rememberSaveable(old?.id){mutableStateOf(old?.customerId.orEmpty())}
-    var method by rememberSaveable(old?.id){mutableStateOf(old?.methodId.orEmpty())}
-    var birds by rememberSaveable(old?.id){mutableStateOf(old?.birds?.toString().orEmpty())}
-    var notes by rememberSaveable(old?.id){mutableStateOf(old?.notes.orEmpty())}
-    var amounts by rememberSaveable(old?.id,stateSaver=Saver<Map<String,String>,ArrayList<String>>(
-        save={map->ArrayList(map.flatMap{listOf(it.key,it.value)})},
-        restore={pairs->pairs.chunked(2).associate{it[0] to it[1]}}
-    )){mutableStateOf(initialAmounts)}
-    var discard by rememberSaveable{mutableStateOf(false)}
-    var submitted by rememberSaveable{mutableStateOf(false)}
+    val initial=remember(old?.id,start){HatchDraft.start(w,old,start)}
+    val loaded=remember(initial.key){runCatching{drafts.read(initial.key)}}
+    if(loaded.isFailure){
+        PageHeading(tr("تعذر فتح المسودة","Could not open draft"),tr("لم يتم حذف أي بيانات. ارجع وحاول مرة أخرى.","No data was deleted. Go back and retry."))
+        BackHandler{cancel()}
+        TextButton(onClick=cancel){Text(tr("رجوع","Back"))}
+        return
+    }
+    var form by remember(initial.key){mutableStateOf(loaded.getOrNull()?:initial)}
+    var offer by remember(initial.key){mutableStateOf(loaded.getOrNull()!=null)}
+    var persisted by remember(initial.key){mutableStateOf(loaded.getOrNull()!=null)}
+    var draftError by remember{mutableStateOf(false)}
+    var discard by remember{mutableStateOf(false)}
+    var submitted by remember{mutableStateOf(false)}
+    fun change(next:HatchDraft){
+        if(next==form)return
+        val updated=next.copy(submittedFingerprint=null)
+        form=updated
+        try{form=drafts.save(updated);persisted=true;draftError=false}catch(_:Exception){draftError=true}
+    }
+    fun removeDraft():Boolean=try{
+        drafts.clear(form);persisted=false;draftError=false;true
+    }catch(_:Exception){draftError=true;false}
+    val committed=form.committed(w)
+    val conflict=!committed&&form.conflicts(w)
+    if(offer||committed||conflict){
+        PageHeading(tr("مسودة محفوظة","Saved draft"),tr("يمكنك استكمال بياناتك أو تجاهل المسودة دون تغيير السجلات.","Resume your work or discard the draft without changing records."))
+        FormGroup(tr("بيانات المسودة","Draft details")){
+            Text(listOf(form.day,form.hatch.text,form.customer.text,form.birds).filter{it.isNotBlank()}.joinToString(" · "))
+            if(committed)Text(tr("السجل محفوظ بالفعل؛ لن يتم تسجيله مرة أخرى.","The record is already saved; it will not be duplicated."))
+            if(conflict)Text(tr("السجل الأصلي تغير أو حُذف. لا يمكن استبداله بهذه المسودة.","The original record changed or was deleted. This draft cannot overwrite it."),color=MaterialTheme.colorScheme.error)
+        }
+        if(!committed&&!conflict)Button(enabled=!busy,onClick={offer=false},modifier=Modifier.fillMaxWidth()){Text(tr("استكمال التسجيل","Resume draft"))}
+        OutlinedButton(enabled=!busy,onClick={discard=true},modifier=Modifier.fillMaxWidth()){Text(if(committed)tr("إزالة المسودة","Remove saved draft") else tr("تجاهل المسودة","Discard draft"))}
+        TextButton(enabled=!busy,onClick=cancel){Text(tr("رجوع","Back"))}
+        BackHandler{if(!busy)cancel()}
+        if(draftError)Text(tr("تعذر حفظ أو حذف المسودة. حاول مرة أخرى.","Could not save or clear the draft. Try again."),color=MaterialTheme.colorScheme.error)
+        if(discard)AlertDialog(onDismissRequest={discard=false},title={Text(tr("حذف المسودة؟","Discard draft?"))},text={Text(tr("لن تتأثر السجلات المحفوظة.","Saved records will not be affected."))},
+            confirmButton={TextButton(onClick={if(removeDraft()){discard=false;if(conflict||committed&&old!=null)cancel() else {form=HatchDraft.start(w,old,start);offer=false;submitted=false}}}){Text(tr("حذف","Discard"))}},
+            dismissButton={TextButton(onClick={discard=false}){Text(tr("إلغاء","Cancel"))}})
+        return
+    }
+    val day=form.day
+    val number=form.number(w,old)
+    val hatch=form.hatch.id
+    val customer=form.customer.id
+    val method=form.method.id
+    val birds=form.birds
+    val notes=form.notes
+    val amounts=form.amounts
     val issues=if(submitted) HatchInputValidation.errors(w,old,day,number,customer,birds,method,amounts,ar,hatch) else emptyMap()
     val requests=remember(w.items){(listOf("day","number","hatch","customer","birds","method")+w.items.map{"product:"+it.id}).associateWith{BringIntoViewRequester()}}
     var attempt by remember{mutableIntStateOf(0)}
     LaunchedEffect(attempt){if(attempt>0)issues.keys.firstOrNull()?.let{requests[it]?.bringIntoView()}}
     @Composable fun issue(key:String){issues[key]?.let{Text(it,Modifier.bringIntoViewRequester(requireNotNull(requests[key])),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}}
-    val dirty=day!=initialDay||number!=initialNumber||hatch!=old?.hatchId.orEmpty()||customer!=old?.customerId.orEmpty()||method!=old?.methodId.orEmpty()||birds!=old?.birds?.toString().orEmpty()||notes!=old?.notes.orEmpty()||amounts.filterValues{it.isNotBlank()}!=initialAmounts
-    fun requestCancel(){if(!busy){if(dirty)discard=true else cancel()}}
-    BackHandler{requestCancel()}
+    fun keepAndExit(){
+        if(busy)return
+        if(draftError){try{form=drafts.save(form);persisted=true;draftError=false}catch(_:Exception){return}}
+        cancel()
+    }
+    BackHandler{keepAndExit()}
     PageHeading(if(old==null)tr("تسجيل Hatch جديد","New hatch") else tr("تعديل Hatch","Edit hatch"),tr("أدخل بيانات التحصين والكميات المستخدمة","Enter vaccination details and quantities"))
+    if(persisted&&!draftError)Text(tr("تم حفظ المسودة تلقائيًا على هذا الهاتف","Draft autosaved on this device"),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+    if(draftError)Text(tr("تعذر حفظ المسودة تلقائيًا؛ لا تغلق التطبيق قبل إعادة المحاولة.","Autosave failed; do not close the app before retrying."),color=MaterialTheme.colorScheme.error)
     FormGroup(tr("بيانات العملية","Hatch details")){
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-            DateField(tr("التاريخ","Day"),day,{day=it;runCatching{LocalDate.parse(it)}.getOrNull()?.let{d->number=if(old?.day==d)old.number.toString() else w.nextNumber(d).toString()}},ar,Modifier.weight(1f))
+            DateField(tr("التاريخ","Day"),day,{change(form.copy(day=it))},ar,Modifier.weight(1f))
             Column(Modifier.weight(1f)){Text(tr("رقم العملية التلقائي","Automatic operation no."),style=MaterialTheme.typography.labelSmall);Text("#"+number,style=MaterialTheme.typography.titleMedium);issue("number")}
         }
         issue("day")
-        SmartCatalogField(tr("اسم الهاتش *","Hatch name *"),w,CatalogKind.HATCH,hatch,{hatch=it},ar,busy,addItem)
+        SmartCatalogField(tr("اسم الهاتش *","Hatch name *"),w,CatalogKind.HATCH,form.hatch,{change(form.copy(hatch=it))},ar,busy,addItem)
         issue("hatch")
-        SmartCatalogField(tr("العميل *","Customer *"),w,CatalogKind.CUSTOMER,customer,{customer=it},ar,busy,addItem)
+        SmartCatalogField(tr("العميل *","Customer *"),w,CatalogKind.CUSTOMER,form.customer,{change(form.copy(customer=it))},ar,busy,addItem)
         issue("customer")
-        OutlinedTextField(birds,{birds=it},label={Text(tr("عدد الطيور *","Flock Size *"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth(),singleLine=true,isError=issues.containsKey("birds"),supportingText=if(issues.containsKey("birds")) {{issue("birds")}} else null)
-        SmartCatalogField(tr("الطريقة *","Method *"),w,CatalogKind.METHOD,method,{method=it},ar,busy,addItem)
+        OutlinedTextField(birds,{change(form.copy(birds=it))},label={Text(tr("عدد الطيور *","Flock Size *"))},enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth(),singleLine=true,isError=issues.containsKey("birds"),supportingText=if(issues.containsKey("birds")) {{issue("birds")}} else null)
+        SmartCatalogField(tr("الطريقة *","Method *"),w,CatalogKind.METHOD,form.method,{change(form.copy(method=it))},ar,busy,addItem)
         issue("method")
     }
     FormGroup(tr("الأصناف المستخدمة","Product consumption")){
@@ -517,32 +580,45 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 Column(Modifier.weight(1f)){
                     Text(i.name,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Medium)
-                    if(i.unit.isNotBlank())Text(i.unit,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    if(i.unit.isNotBlank())Text(i.unit,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                OutlinedTextField(amounts[i.id].orEmpty(),{amounts=amounts+(i.id to it)},placeholder={Text("0")},label={Text(tr("الكمية","Qty"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.widthIn(min=88.dp,max=112.dp),singleLine=true,isError=issues.containsKey("product:"+i.id))
+                OutlinedTextField(amounts[i.id].orEmpty(),{change(form.copy(amounts=form.amounts+(i.id to it)))},enabled=!busy,placeholder={Text("0")},label={Text(tr("الكمية","Qty"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.widthIn(min=88.dp,max=112.dp),singleLine=true,isError=issues.containsKey("product:"+i.id))
             }
             issue("product:"+i.id)
         }
+        val unavailable=amounts.filter{(id,v)->v.isNotBlank()&&w.items.none{it.id==id&&it.kind==CatalogKind.PRODUCT}}
+        unavailable.forEach{(id,v)->
+            Text(tr("صنف غير متاح في المسودة: ","Unavailable product in draft: ")+id+" — "+v,color=MaterialTheme.colorScheme.error)
+            TextButton(enabled=!busy,onClick={change(form.copy(amounts=form.amounts-id))}){Text(tr("إزالة هذه الكمية","Remove this quantity"))}
+        }
     }
     FormGroup(tr("ملاحظات اختيارية","Optional notes")){
-        OutlinedTextField(notes,{notes=it},placeholder={Text(tr("ملاحظات","Notes"))},modifier=Modifier.fillMaxWidth(),minLines=2)
+        OutlinedTextField(notes,{change(form.copy(notes=it))},enabled=!busy,placeholder={Text(tr("ملاحظات","Notes"))},modifier=Modifier.fillMaxWidth(),minLines=2)
     }
     fun submit(next:Boolean,attach:Boolean=false){
+        if(busy)return
         submitted=true
         val errors=HatchInputValidation.errors(w,old,day,number,customer,birds,method,amounts,ar,hatch)
         if(errors.isNotEmpty()){attempt++;return}
-        try{val r=Hatch(old?.id?:Workspace.newId(),LocalDate.parse(day),HatchInputValidation.normalized(number).toInt(),customer,HatchInputValidation.normalized(birds).toLong(),method,amounts.filterValues{it.isNotBlank()}.mapValues{HatchInputValidation.quantity(it.value)!!},notes,hatch);save(r,next,attach)}
-        catch(e:Exception){error(tr("راجع بيانات العملية ثم حاول مرة أخرى.","Review the hatch details and try again."))}
+        try{
+            val r=Hatch(form.recordId,LocalDate.parse(day),HatchInputValidation.normalized(number).toInt(),customer,HatchInputValidation.normalized(birds).toLong(),method,amounts.filterValues{it.isNotBlank()}.mapValues{HatchInputValidation.quantity(it.value)!!},notes,hatch)
+            val pending=drafts.save(form.copy(submittedFingerprint=HatchDraft.fingerprint(r)))
+            form=pending;persisted=true;draftError=false
+            save(r,pending,next,attach)
+        }catch(_:Exception){error(tr("تعذر حفظ العملية أو المسودة. بياناتك الحالية باقية.","Could not save the record or draft. Your current entries are retained."))}
     }
     Button(enabled=!busy,onClick={submit(false)},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)){Text(tr("حفظ","Save Hatch"))}
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
         OutlinedButton(enabled=!busy,onClick={submit(true)},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("حفظ وإضافة التالي","Save & add next"))}
         OutlinedButton(enabled=!busy,onClick={submit(false,true)},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("حفظ وإضافة مرفقات","Save & attach"))}
     }
-    TextButton(enabled=!busy,onClick={requestCancel()}){Text(tr("إلغاء","Cancel"))}
-    if(discard)AlertDialog(onDismissRequest={discard=false},title={Text(tr("تجاهل التعديلات؟","Discard changes?"))},
-        text={Text(tr("لم تحفظ المدخلات الحالية.","Current entries have not been saved."))},
-        confirmButton={TextButton(onClick={discard=false;cancel()}){Text(tr("تجاهل","Discard"))}},
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+        TextButton(enabled=!busy,onClick={keepAndExit()}){Text(if(persisted||draftError)tr("خروج وحفظ المسودة","Exit & keep draft") else tr("إلغاء","Cancel"))}
+        if(persisted||draftError)TextButton(enabled=!busy,onClick={discard=true}){Text(tr("تجاهل المسودة","Discard draft"),color=MaterialTheme.colorScheme.error)}
+    }
+    if(discard)AlertDialog(onDismissRequest={discard=false},title={Text(tr("حذف المسودة؟","Discard draft?"))},
+        text={Text(tr("سيتم حذف المدخلات غير المحفوظة فقط. السجلات السابقة باقية.","Only unsaved entries will be removed. Saved records are retained."))},
+        confirmButton={TextButton(onClick={if(removeDraft()){discard=false;cancel()}}){Text(tr("تجاهل","Discard"))}},
         dismissButton={TextButton(onClick={discard=false}){Text(tr("متابعة التحرير","Continue editing"))}})
 }
 
