@@ -34,8 +34,11 @@ import androidx.compose.ui.unit.dp
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
+    private var updateForeground by mutableStateOf(false)
+    override fun onPause(){updateForeground=false;super.onPause()}
     override fun onResume() {
         super.onResume()
+        updateForeground=true
         AppCoreInstallation.refresh(this)
         RegisteredAccountWorker.enqueue(this)
         SmartStorageWorker.enqueue(this)
@@ -50,6 +53,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             var p by remember { mutableStateOf(store.read()) }
             var error by remember { mutableStateOf<String?>(null) }
+            val updateScope=rememberCoroutineScope()
+            val updates=remember{HatchUpdateSession(this@MainActivity,updateScope)}
+            LaunchedEffect(updateForeground,p.completed){if(updateForeground&&p.completed)updates.check(false)}
             fun save(value: Preferences) {
                 try { store.save(value); p = value; SyncWorker.enqueue(this) }
                 catch (e: Exception) { error = e.localizedMessage ?: "Storage error" }
@@ -70,7 +76,8 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalConfiguration provides localized,LocalLayoutDirection provides if (p.arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                 MaterialTheme(colorScheme = colors, typography=hatchTypography(),shapes=Shapes(small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(22.dp))) {
                     Surface(Modifier.fillMaxSize(), color = colors.background) {
-                        FoundationScreen(p, ::save, store, { error = it })
+                        FoundationScreen(p, ::save, store, { error = it },updates)
+                        if(p.completed&&updateForeground)HatchUpdateDialog(p.arabic,updates)
                         error?.let { message ->
                             AlertDialog(onDismissRequest={error=null}, title={Text(if(p.arabic) "تعذر إتمام العملية" else "Could not complete")},
                                 text={Text(UserFacingErrors.message(message,p.arabic))}, confirmButton={TextButton(onClick={error=null}) {Text(if(p.arabic) "حسنًا" else "OK")}})
@@ -81,7 +88,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Composable private fun FoundationScreen(p: Preferences, save: (Preferences)->Unit, store: LocalStore, error:(String)->Unit) {
+    @Composable private fun FoundationScreen(p: Preferences, save: (Preferences)->Unit, store: LocalStore, error:(String)->Unit,updates:HatchUpdateSession) {
         fun tr(ar: String,en: String) = if(p.arabic) ar else en
         var page by rememberSaveable { mutableStateOf("home") }
         var accountFromBackup by rememberSaveable{mutableStateOf(false)}
@@ -233,7 +240,7 @@ class MainActivity : ComponentActivity() {
                         PageHeading(tr("التحقق من التحديثات","Check for updates"),tr("تحديث آمن عند توفر إصدار معتمد","Safe updates when approved releases are available"))
                         FormGroup(tr("الإصدار","Version")){
                             DetailLine(tr("الإصدار الحالي","Installed version"),BuildConfig.VERSION_NAME)
-                            AppCoreUpdatePanel(p.arabic)
+                            AppCoreUpdatePanel(p.arabic,updates)
                         }
                         TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }

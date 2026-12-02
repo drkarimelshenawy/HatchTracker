@@ -71,6 +71,19 @@ class UpdateClient(private val context:Context){
         val current=signer(pm.getPackageInfo(context.packageName,flags))
         require(current.equals(r.signerSha256,true)&&signer(info).equals(current,true)){"Signing certificate mismatch"}
     }
+    /** Recheck live policy, exact cached bytes and signing identity just before the system installer. */
+    suspend fun verifyForInstall(p:Published,file:File)=downloadLock.withLock{
+        val current=check()?:throw IOException("Release not published")
+        val r=current.release
+        require(current==p&&AppCoreContract.eligible(r,installedCode(),System.currentTimeMillis(),channel)){"Policy changed or update is unavailable"}
+        val parent=File(context.cacheDir,"updates").canonicalFile
+        require(file.canonicalFile.parentFile?.parentFile==parent&&file.name=="HatchTracker.apk"&&file.isFile&&file.length()==r.size)
+        val md=MessageDigest.getInstance("SHA-256")
+        file.inputStream().use{input->val b=ByteArray(65536);while(true){currentCoroutineContext().ensureActive();val n=input.read(b);if(n<0)break;md.update(b,0,n)}}
+        require(md.digest().joinToString(""){"%02x".format(it.toInt() and 255)}.equals(r.sha256,true)){"APK digest mismatch"}
+        validatePackage(file,r)
+        require(check()==p){"Release changed before installation"}
+    }
     suspend fun download(p:Published,progress:(Long,Long)->Unit):File=downloadLock.withLock{
         val current=check()?:throw IOException("Release not published")
         val r=current.release
