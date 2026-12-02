@@ -141,8 +141,9 @@ internal fun hatchTypography():Typography{
     }
 }
 
-/** Brand remains physically left, independent of the surrounding Arabic RTL layout.
- * The profile stays on the same line where space allows; the theme control keeps its touch target. */
+/** Keep the English identity physically left and the theme control right.
+ * Measure the actual wordmark before allocating space to the engineer card.
+ * On compact or large-font screens the name moves onto its own line instead of disappearing. */
 @Composable internal fun CompactHatchHeader(p:Preferences,engineer:String,toggle:()->Unit){
     val dark=MaterialTheme.colorScheme.background.luminance()<0.25f
     val asset=if(dark)R.drawable.hatch_icon_dark else R.drawable.hatch_icon_light
@@ -155,29 +156,49 @@ internal fun hatchTypography():Typography{
             pop()
         }
     }
+    val brandStyle=MaterialTheme.typography.titleLarge.copy(fontSize=22.sp,fontWeight=FontWeight.Bold)
+    val profileStyle=MaterialTheme.typography.labelLarge.copy(fontWeight=FontWeight.Medium)
+    val profile=engineer.trim()
+    val profileText=(if(p.arabic)"م/ " else "Eng. ")+profile
+    val density=androidx.compose.ui.platform.LocalDensity.current
+    val measurer=androidx.compose.ui.text.rememberTextMeasurer()
+    val brandWidth=with(density){measurer.measure(wordmark,style=brandStyle,softWrap=false,maxLines=1,layoutDirection=LayoutDirection.Ltr).size.width.toDp()}+2.dp
+    val nameWidth=with(density){measurer.measure(androidx.compose.ui.text.AnnotatedString(profileText),style=profileStyle,softWrap=false,maxLines=1,layoutDirection=if(p.arabic)LayoutDirection.Rtl else LayoutDirection.Ltr).size.width.toDp()}+22.dp
     val themeLabel=if(dark){if(p.arabic)"التبديل إلى الوضع الفاتح" else "Switch to light mode"}else{if(p.arabic)"التبديل إلى الوضع الداكن" else "Switch to dark mode"}
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr){
         Surface(modifier=Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.surface){
-            BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=58.dp).padding(horizontal=12.dp)){
-                val scale=androidx.compose.ui.platform.LocalDensity.current.fontScale
-                // Keep the English wordmark and the theme button visible on narrow or large-text screens.
-                val profileWidth=(maxWidth- (112.dp + (160f*scale).dp)).coerceIn(0.dp,112.dp)
-                Row(Modifier.fillMaxWidth().align(Alignment.CenterStart),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                        Image(painterResource(asset),null,Modifier.size(40.dp))
-                        Text(wordmark,modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleLarge.copy(fontSize=22.sp,fontWeight=FontWeight.Bold),maxLines=1,softWrap=false,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    }
-                    if(engineer.isNotBlank()&&profileWidth>=56.dp){
-                        CompositionLocalProvider(LocalLayoutDirection provides if(p.arabic)LayoutDirection.Rtl else LayoutDirection.Ltr){
-                            Text((if(p.arabic)"م/ " else "Eng. ")+engineer,modifier=Modifier.widthIn(max=profileWidth),maxLines=1,softWrap=false,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)){
+                // 40 dp logo + 7 dp brand gap + 48 dp theme touch target + row spacing.
+                val availableForName=(maxWidth-brandWidth-107.dp).coerceAtLeast(0.dp)
+                val inline=profile.isNotEmpty()&&availableForName>=nameWidth
+                Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    Row(Modifier.fillMaxWidth().heightIn(min=50.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                            Image(painterResource(asset),null,Modifier.size(40.dp))
+                            Text(wordmark,modifier=Modifier.weight(1f,fill=false),style=brandStyle,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
+                        if(inline)EngineerHeaderCard(profileText,p.arabic,profileStyle,Modifier.widthIn(max=availableForName))
+                        IconButton(onClick=toggle,modifier=Modifier.size(48.dp).semantics{contentDescription=themeLabel}){
+                            Text(if(dark)"☀" else "☾",fontSize=24.sp,color=if(dark)Color(0xFFEBC66B) else Color(0xFF9D7421),modifier=Modifier.clearAndSetSemantics{})
                         }
                     }
-                    IconButton(onClick=toggle,modifier=Modifier.size(48.dp).semantics{contentDescription=themeLabel}){
-                        Text(if(dark)"☀" else "☾",fontSize=24.sp,color=if(dark)Color(0xFFEBC66B) else Color(0xFF9D7421),modifier=Modifier.clearAndSetSemantics{})
+                    if(profile.isNotEmpty()&&!inline){
+                        EngineerHeaderCard(profileText,p.arabic,profileStyle,Modifier.align(Alignment.End).widthIn(max=maxWidth))
                     }
                 }
             }
         }
     }
     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable private fun EngineerHeaderCard(label:String,arabic:Boolean,style:androidx.compose.ui.text.TextStyle,modifier:Modifier=Modifier){
+    CompositionLocalProvider(LocalLayoutDirection provides if(arabic)LayoutDirection.Rtl else LayoutDirection.Ltr){
+        Surface(modifier=modifier,shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceContainerLow,
+            border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+            Text(label,modifier=Modifier.padding(horizontal=10.dp,vertical=6.dp),
+                style=style.copy(textDirection=androidx.compose.ui.text.style.TextDirection.Content),
+                color=MaterialTheme.colorScheme.onSurface,textAlign=TextAlign.Start)
+        }
+    }
 }
