@@ -50,5 +50,5 @@ internal object WorkCalendar {
     /** A smart reminder is suppressed only when the user has closed a valid day.
      * The always mode also respects explicit completion/no-work. Unknown local state is fail-safe. */
     fun reminderDue(config:DailyReminderConfig,scheduled:LocalDate,today:LocalDate,status:WorkDayStatus?):Boolean=
-        config.enabled&&scheduled==today&&DailyReminderPlan.selected(config,today)&&status!=null&&status!=WorkDayStatus.COMPLETE&&status!=WorkDayStatus.NO_WORK
+        config.enabled&&scheduled==today&&DailyReminderPlan.selected(config,today)&&status!=null&&status!=WorkDayStatus.COMPLETE&&status!=WorkDayStatus.NO_WORK&&(!config.onlyEmpty||status==WorkDayStatus.EMPTY||status==WorkDayStatus.DRAFT)
 }

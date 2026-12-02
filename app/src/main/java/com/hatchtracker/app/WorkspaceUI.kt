@@ -52,6 +52,8 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var editorGeneration by rememberSaveable{mutableIntStateOf(0)}
     var resumeDraftKey by rememberSaveable{mutableStateOf<String?>(null)}
     var activeCatalog by remember{mutableStateOf<CatalogKind?>(null)}
+    var calendarOpen by rememberSaveable{mutableStateOf(false)}
+    var calendarDate by rememberSaveable{mutableStateOf(LocalDate.now().toString())}
     var from by rememberSaveable(page){mutableStateOf(LocalDate.now().toString())}
     var to by rememberSaveable(page){mutableStateOf(LocalDate.now().toString())}
     LaunchedEffect(addRequested,w!=null){if(addRequested&&w!=null){if(!busy){newDateText=if(page=="records")runCatching{LocalDate.parse(to).toString()}.getOrDefault(LocalDate.now().toString()) else LocalDate.now().toString();newRecord=true};consumeAdd()}}
@@ -66,13 +68,14 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var customerHistory by remember{mutableStateOf<CatalogItem?>(null)}
     var detailId by rememberSaveable{mutableStateOf<String?>(null)}
     val detail=w?.records?.firstOrNull{it.id==detailId}
-    LaunchedEffect(newRecord,editId,attachingId,detailId,customerHistory?.id,activeCatalog,editorGeneration){scrollToTop()}
+    LaunchedEffect(newRecord,editId,attachingId,detailId,customerHistory?.id,activeCatalog,editorGeneration,calendarOpen){scrollToTop()}
     val isEditing=busy||attaching!=null||activeCatalog!=null||newRecord||edit!=null||customerHistory!=null||detail!=null
-    SideEffect{editingChanged(isEditing)}
+    SideEffect{editingChanged(isEditing||calendarOpen)}
     DisposableEffect(Unit){onDispose{editingChanged(false)}}
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
     val draftStore=remember(context){HatchDraftStore(context)}
+    val calendarStore=remember(context){WorkCalendarStore(context)}
     var draftRevision by remember{mutableIntStateOf(0)}
     LaunchedEffect(store){try{w=withContext(Dispatchers.IO){store.read()}}catch(e:Exception){loadError=true;error(e.localizedMessage?:"Read failed")}}
     LaunchedEffect(store,isEditing){if(!isEditing)while(true){kotlinx.coroutines.delay(2500);try{w=withContext(Dispatchers.IO){store.read()}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){}}}
@@ -103,8 +106,8 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             exportMessage=tr("تم حفظ التقرير لدى مزود الملفات والتحقق من القراءة؛ الرفع السحابي غير مؤكد.","Report saved and read back; cloud upload not confirmed.")
         }catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}}
     }
-    BackHandler(enabled=busy||attaching!=null||activeCatalog!=null||newRecord||edit!=null||customerHistory!=null||detail!=null){
-        if(!busy){if(attaching!=null)attachingId=null else if(detail!=null)detailId=null else if(edit!=null||newRecord){editId=null;newRecord=false} else if(customerHistory!=null)customerHistory=null else activeCatalog=null}
+    BackHandler(enabled=busy||attaching!=null||activeCatalog!=null||newRecord||edit!=null||customerHistory!=null||detail!=null||calendarOpen){
+        if(!busy){if(attaching!=null)attachingId=null else if(detail!=null)detailId=null else if(edit!=null||newRecord){editId=null;newRecord=false} else if(customerHistory!=null)customerHistory=null else if(activeCatalog!=null)activeCatalog=null else calendarOpen=false}
     
     }
     if(attaching!=null){
@@ -174,10 +177,20 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         }) }
         return
     }
+    if(calendarOpen){
+        val drafts=remember(value,draftRevision,editorGeneration){runCatching{draftStore.list()}.getOrNull()}
+        WorkCalendarPanel(value,drafts,calendarStore,LocalDate.parse(calendarDate),{calendarDate=it.toString()},ar,busy,
+            onAdd={day->newDateText=day.toString();resumeDraftKey=null;editorGeneration++;newRecord=true},
+            onRecord={detailId=it},onDraft={draft->resumeDraftKey=draft.key;editorGeneration++;if(draft.editId==null){newDateText=runCatching{LocalDate.parse(draft.day).toString()}.getOrDefault(LocalDate.now().toString());newRecord=true}else editId=draft.editId},
+            onMark={day,mark->if(!busy){busy=true;scope.launch{try{withContext(Dispatchers.IO){DailyReminder.setDayMark(context,day,mark)}}catch(e:Exception){error(tr("تعذر تغيير حالة اليوم. راجع السجلات والمسودات ثم حاول مجددًا.","Could not change day status. Review records and drafts, then retry."))}finally{busy=false}}}},
+            back={calendarOpen=false})
+        return
+    }
     val rows=runCatching{value.filtered(LocalDate.parse(from),LocalDate.parse(to),filterCustomer.ifBlank{null},filterProduct.ifBlank{null},filterMethod.ifBlank{null},filterHatch.ifBlank{null})}.getOrNull()?.filter{r->
         page!="records"||search.isBlank()||r.notes.contains(search,true)||r.number.toString()==search.trim()||value.items.any{it.id in listOf(r.customerId,r.methodId,r.hatchId)&&CatalogSearch.normalize(it.name).contains(CatalogSearch.normalize(search))}
     }
     if(page!="home")SectionTitle(if(page=="records")tr("السجلات","Records") else tr("التقارير","Reports"))
+    if(page=="records")OutlinedButton(onClick={calendarOpen=true},modifier=Modifier.fillMaxWidth()){Text(tr("تقويم العمل","Work calendar"))}
     if(page=="home"||page=="records"){
         val loaded=remember(draftRevision,editorGeneration,newRecord,editId,value){runCatching{draftStore.list()}}
         var discardDraft by remember{mutableStateOf<HatchDraft?>(null)}
@@ -267,6 +280,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             ActionTile(tr("سجلات اليوم","Today's records"),R.drawable.nav_records,Modifier.weight(1f)){navigate("records")}
             ActionTile(tr("مركز التقارير","Reports center"),R.drawable.nav_reports,Modifier.weight(1f)){navigate("reports")}
         }
+        OutlinedButton(onClick={calendarOpen=true},modifier=Modifier.fillMaxWidth()){Text(tr("تقويم العمل","Work calendar"))}
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){SectionTitle(tr("آخر السجلات","Recent records"),Modifier.weight(1f));TextButton(onClick={navigate("records")}){Text(tr("عرض الكل","View all"))}}
         value.records.sortedWith(compareByDescending<Hatch>{it.day}.thenByDescending{it.number}).take(3).forEach{r->
             Card(onClick={detailId=r.id},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){

@@ -49,6 +49,23 @@ internal object DailyReminder {
         if(old!=v){cancel(c);refresh(c,true)}
     }
     fun nextDisplay(c:Context):Long=prefs(c).getLong("next",0L)
+    private fun workDay(c:Context,day:LocalDate):WorkDay {
+        val w=WorkspaceStore(c).read()
+        return WorkCalendar.day(w,HatchDraftStore(c).list(),day,WorkCalendarStore(c).read(day))
+    }
+    @Synchronized fun setDayMark(c:Context,day:LocalDate,mark:WorkDayMark?){
+        val closure=mark?.let{WorkCalendar.close(workDay(c,day),it,LocalDate.now())}
+        WorkCalendarStore(c).save(day,closure)
+        if(day==LocalDate.now()){
+            val p=prefs(c)
+            p.edit().remove("completed").commit()
+            if(mark!=null){
+                cancelAlarm(c,2);manager(c).cancel(ID)
+                p.edit().remove("snoozeAt").remove("noticeToken").commit()
+            }
+            refresh(c,true)
+        }
+    }
     @Synchronized fun refresh(c:Context,force:Boolean=false){
         val cfg=read(c)
         if(!cfg.enabled){cancel(c);return}
@@ -57,7 +74,7 @@ internal object DailyReminder {
         val current=p.getLong("next",0L)
         if(force||current==0L){
             cancelAlarm(c,1)
-            val next=DailyReminderPlan.next(cfg,now,listOf(p.getString("handled","").orEmpty(),p.getString("completed","").orEmpty()).firstOrNull{it==now.toLocalDate().toString()}.orEmpty())
+            val next=DailyReminderPlan.next(cfg,now,p.getString("handled","").orEmpty())
             p.edit().putLong("next",next?.toInstant()?.toEpochMilli()?:0).commit()
             if(next!=null){val ms=next.toInstant().toEpochMilli();alarm(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pending(c,ALARM,1,next.toLocalDate().toString(),ms))}
         }
@@ -65,7 +82,7 @@ internal object DailyReminder {
             val ms=p.getLong("snoozeAt",0)
             val target=Instant.ofEpochMilli(ms).atZone(now.zone)
             cancelAlarm(c,2)
-            if(ms>now.toInstant().toEpochMilli()&&target.toLocalDate()==now.toLocalDate()&&p.getString("completed","")!=now.toLocalDate().toString()){
+            if(ms>now.toInstant().toEpochMilli()&&target.toLocalDate()==now.toLocalDate()&&p.getString("completed","")!=now.toLocalDate().toString()&&runCatching{!workDay(c,now.toLocalDate()).closed}.getOrDefault(false)){
                 alarm(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pending(c,ALARM,2,target.toLocalDate().toString(),ms,2))
             }else p.edit().remove("snoozeAt").commit()
         }
@@ -80,12 +97,16 @@ internal object DailyReminder {
         p.edit().remove(key).apply{if(!snoozed&&day==now)putString("handled",now.toString())}.commit()
         if(!snoozed)refresh(c)
         if(day==null||day!=now||!allowed(c))return
-        val hasRecords=if(cfg.onlyEmpty)runCatching{WorkspaceStore(c).read().records.any{it.day==now}}.getOrNull() else null
-        if(DailyReminderPlan.shouldNotify(cfg,day,now,p.getString("completed","").orEmpty(),hasRecords))post(c,false)
+        val state=runCatching{workDay(c,now)}.getOrNull()
+        if(p.getString("completed","")!=now.toString()&&WorkCalendar.reminderDue(cfg,day,now,state?.status))post(c,false,state)
     }
     @Synchronized fun action(c:Context,i:Intent){
         val p=prefs(c);val today=LocalDate.now().toString()
         if(!read(c).enabled||i.getStringExtra("day")!=today||i.getLongExtra("token",-1)!=p.getLong("noticeToken",0))return
+        if(i.action==DONE||i.action==NO_WORK){
+            runCatching{setDayMark(c,LocalDate.now(),if(i.action==DONE)WorkDayMark.COMPLETE else WorkDayMark.NO_WORK)}
+            return
+        }
         manager(c).cancel(ID);p.edit().remove("noticeToken").commit()
         if(i.action==SNOOZE){
             val next=DailyReminderPlan.snooze(ZonedDateTime.now(),read(c).snoozeMinutes)
@@ -94,11 +115,9 @@ internal object DailyReminder {
                 p.edit().putLong("snoozeAt",ms).commit()
                 alarm(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pending(c,ALARM,2,today,ms,2))
             }
-        }else if(i.action==DONE||i.action==NO_WORK){
-            cancelAlarm(c,2);p.edit().putString("completed",today).remove("snoozeAt").commit();refresh(c,true)
         }
     }
-    @Synchronized fun post(c:Context,test:Boolean):Boolean{
+    @Synchronized fun post(c:Context,test:Boolean,state:WorkDay?=null):Boolean{
         channel(c);if(!allowed(c))return false
         val ar=LocalStore(c).read().arabic
         fun tr(a:String,b:String)=if(ar)a else b
@@ -113,13 +132,15 @@ internal object DailyReminder {
             pToken(c,token)
             n.addAction(0,tr("تسجيل الآن","Record now"),route)
                 .addAction(0,tr("تذكيري لاحقًا","Remind later"),pending(c,SNOOZE,3,day,token=token))
-                .addAction(0,tr("لا يوجد عمل اليوم","No work today"),pending(c,NO_WORK,4,day,token=token))
-            // Android usually exposes three actions; the Done action is available in settings.
+            if(state!=null&&state.drafts.isEmpty()){
+                if(state.records.isEmpty())n.addAction(0,tr("لا يوجد عمل اليوم","No work today"),pending(c,NO_WORK,4,day,token=token))
+                else n.addAction(0,tr("تم تسجيل العمل","Work recorded"),pending(c,DONE,5,day,token=token))
+            }
         }
         return try{manager(c).notify(if(test)TEST_ID else ID,n.build());true}catch(_:SecurityException){false}
     }
     private fun pToken(c:Context,token:Long){prefs(c).edit().putLong("noticeToken",token).commit()}
-    @Synchronized fun finishToday(c:Context){cancelAlarm(c,2);manager(c).cancel(ID);prefs(c).edit().putString("completed",LocalDate.now().toString()).remove("snoozeAt").remove("noticeToken").commit();refresh(c,true)}
+    @Synchronized fun finishToday(c:Context){setDayMark(c,LocalDate.now(),WorkDayMark.COMPLETE)}
 }
 class DailyReminderReceiver:BroadcastReceiver(){
     companion object {private val executor=Executors.newSingleThreadExecutor()}

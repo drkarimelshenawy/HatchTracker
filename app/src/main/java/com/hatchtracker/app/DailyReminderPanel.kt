@@ -75,7 +75,7 @@ import java.util.Locale
                     }
                 }
                 Text(tr("متى يصلك التذكير؟","When to remind"),style=MaterialTheme.typography.titleSmall)
-                listOf(true to tr("إذا لم تسجل بيانات اليوم","Only if today's work is not recorded"),false to tr("دائمًا في الموعد المحدد","Always at the selected time")).forEach{(mode,label)->
+                listOf(true to tr("إذا لم تسجل بيانات اليوم أو توجد مسودة","If no work is recorded or a draft remains"),false to tr("دائمًا في الموعد المحدد","Always at the selected time")).forEach{(mode,label)->
                     Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=cfg.onlyEmpty==mode,onClick={save(cfg.copy(onlyEmpty=mode))});Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)}
                 }
                 var menu by remember{mutableStateOf(false)}
@@ -83,10 +83,10 @@ import java.util.Locale
                     OutlinedButton(onClick={menu=true},modifier=Modifier.fillMaxWidth()){Text(tr("مدة التأجيل: ","Snooze: ")+cfg.snoozeMinutes+tr(" دقيقة"," min")+" ▾")}
                     DropdownMenu(expanded=menu,onDismissRequest={menu=false}){listOf(15,30,60,120).forEach{m->DropdownMenuItem(text={Text(m.toString()+tr(" دقيقة"," min"))},onClick={save(cfg.copy(snoozeMinutes=m));menu=false})}}
                 }
-                if(next>0)Text(tr("التذكير القادم: ","Next scheduled reminder: ")+Instant.ofEpochMilli(next).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("EEE, d MMM • h:mm a",locale)),style=MaterialTheme.typography.bodySmall)
+                if(next>0)Text(tr("الفحص المجدول القادم: ","Next scheduled check: ")+Instant.ofEpochMilli(next).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("EEE, d MMM • h:mm a",locale)),style=MaterialTheme.typography.bodySmall)
                 Text(tr("قد يتأخر الموعد قليلًا حسب توفير البطارية.","Android battery restrictions may delay delivery."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton(onClick={feedback=if(DailyReminder.post(c,true))tr("تم إرسال إشعار تجريبي.","Test notification sent.") else tr("الإشعارات غير مسموح بها.","Notifications are not allowed.");reload()},modifier=Modifier.fillMaxWidth()){Text(tr("تجربة الإشعار","Test notification"))}
-                TextButton(onClick={DailyReminder.finishToday(c);reload();feedback=tr("تم إنهاء تذكيرات اليوم فقط.","Today's reminders are finished.")}){Text(tr("تم تسجيل العمل اليوم","Work recorded today"))}
+                TextButton(onClick={feedback=if(runCatching{DailyReminder.finishToday(c)}.isSuccess)tr("تم إنهاء تذكيرات اليوم فقط.","Today's reminders are finished.") else tr("أضف سجلًا وأكمل المسودات أولًا، أو اختر لا يوجد عمل من التقويم.","Save work and resolve drafts first, or mark no work in the calendar.");reload()}){Text(tr("تم تسجيل العمل اليوم","Work recorded today"))}
             }
             if(!allowed){
                 Text(tr("التذكير مفعّل لكن صلاحية الإشعارات غير متاحة.","Reminder enabled, but notification permission is unavailable."),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
