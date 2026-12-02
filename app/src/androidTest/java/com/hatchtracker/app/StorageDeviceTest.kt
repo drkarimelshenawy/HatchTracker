@@ -52,6 +52,23 @@ class StorageDeviceTest {
         try{work()}catch(e:Exception){failed=true}
         assertTrue("Expected rejection",failed)
     }
+    @Test fun calendarMarkersPersistWithoutChangingSavedWork(){
+        guard();val a=Isolated(ctx)
+        try{
+            val store=WorkspaceStore(a);val seed=store.read();val w=fixture()
+            store.replace(seed,w,false)
+            val date=LocalDate.parse("2026-12-01")
+            val day=WorkCalendar.day(w,emptyList(),date,null)
+            val closure=WorkCalendar.close(day,WorkDayMark.COMPLETE,date)
+            val calendar=WorkCalendarStore(a);calendar.save(date,closure)
+            assertEquals(closure,WorkCalendarStore(a).read(date))
+            assertEquals(WorkDayStatus.COMPLETE,WorkCalendar.day(store.read(),emptyList(),date,calendar.read(date)).status)
+            assertEquals(w,store.read())
+            calendar.save(date,null)
+            assertNull(WorkCalendarStore(a).read(date))
+            assertEquals(w,store.read())
+        }finally{a.getSharedPreferences("work-calendar-v1",Context.MODE_PRIVATE).edit().clear().commit();a.clean()}
+    }
     @Test fun draftPersistenceIsolatedFromSavedWork(){
         guard();val a=Isolated(ctx)
         try{

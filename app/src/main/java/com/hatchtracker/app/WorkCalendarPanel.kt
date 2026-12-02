@@ -132,9 +132,9 @@ import java.util.Locale
                 else TextButton(enabled=!busy,onClick={onDraft(draft)}){Text(tr("استكمال المسودة","Resume draft"))}
             }
         }
-        if(stateKnown&&!selected.isAfter(today)){
+        if(stateKnown&&current!=null&&!selected.isAfter(today)){
             HatchDivider()
-            if(current!!.closed){
+            if(current.closed){
                 OutlinedButton(enabled=!busy,onClick={onMark(selected,null)},modifier=Modifier.fillMaxWidth()){Text(tr("إعادة فتح يوم العمل","Reopen work day"))}
             }else if(current.drafts.isNotEmpty()){
                 Text(tr("أكمل المسودات أو تجاهلها قبل إغلاق اليوم.","Finish or discard drafts before closing the day."),style=MaterialTheme.typography.bodySmall)

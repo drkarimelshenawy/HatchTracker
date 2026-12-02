@@ -47,8 +47,8 @@ internal object WorkCalendar {
         require(if(mark==WorkDayMark.COMPLETE)day.records.isNotEmpty() else day.records.isEmpty()){"Work status conflicts with records"}
         return DayClosure(mark,signature(day.records))
     }
-    /** A smart reminder is suppressed only when the user has closed a valid day.
-     * The always mode also respects explicit completion/no-work. Unknown local state is fail-safe. */
+    /** Preserve empty-day smart mode, with reminders for drafts as well. Always mode
+     * reminds until explicit closure. Both respect closed days; unreadable state fails safe. */
     fun reminderDue(config:DailyReminderConfig,scheduled:LocalDate,today:LocalDate,status:WorkDayStatus?):Boolean=
         config.enabled&&scheduled==today&&DailyReminderPlan.selected(config,today)&&status!=null&&status!=WorkDayStatus.COMPLETE&&status!=WorkDayStatus.NO_WORK&&(!config.onlyEmpty||status==WorkDayStatus.EMPTY||status==WorkDayStatus.DRAFT)
 }
