@@ -37,8 +37,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
         buildConfigField("boolean", "APPCORE_PILOT", pilotRequested.toString())
         buildConfigField("boolean", "ACCOUNTS_REGISTRY", accountsRegistry.toString())
     }
