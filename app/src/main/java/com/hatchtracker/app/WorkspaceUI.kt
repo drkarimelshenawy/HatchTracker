@@ -365,7 +365,10 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         LaunchedEffect(value,analyticsRange,analyticsFilters){computed=withContext(Dispatchers.Default){runCatching{WorkAnalytics.calculate(value,analyticsRange,analyticsFilters)}}}
         val analytics=computed?.getOrNull()
         if(analytics!=null)WorkAnalyticsPanel(analytics,ar,includeAnalytics){includeAnalytics=it}
-        else Text(if(computed?.isFailure==true)tr("تعذر حساب الإحصائيات؛ التقارير الحالية متاحة.","Analytics unavailable; existing reports remain available.") else tr("جارٍ حساب الإحصائيات…","Calculating analytics…"),style=MaterialTheme.typography.bodySmall)
+        else {
+            Text(if(computed?.isFailure==true)tr("تعذر حساب الإحصائيات؛ التقارير الحالية متاحة.","Analytics unavailable; existing reports remain available.") else tr("جارٍ حساب الإحصائيات…","Calculating analytics…"),style=MaterialTheme.typography.bodySmall)
+            if(includeAnalytics)TextButton(onClick={includeAnalytics=false}){Text(tr("التصدير بدون الإحصائيات","Export without analytics"))}
+        }
         val selectedAnalytics=analytics.takeIf{includeAnalytics}
         val canExport=!busy&&(!includeAnalytics||analytics!=null)
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){Column(Modifier.padding(12.dp)){
