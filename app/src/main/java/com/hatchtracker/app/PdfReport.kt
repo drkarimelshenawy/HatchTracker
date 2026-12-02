@@ -11,7 +11,7 @@ import java.math.BigDecimal
 
 /** A4 landscape, actual text PDF, page headers and repeated report context. */
 object PdfReport {
-    fun make(w:Workspace,rows:List<Hatch>,from:String,to:String,ar:Boolean,options:ReportOptions=ReportOptions(),context:android.content.Context?=null):ByteArray {
+    fun make(w:Workspace,rows:List<Hatch>,from:String,to:String,ar:Boolean,options:ReportOptions=ReportOptions(),context:android.content.Context?=null,analytics:AnalyticsSnapshot?=null):ByteArray {
         fun tr(a:String,b:String)=if(ar)a else b
         val pdf=PdfDocument()
         val logoBytes=context?.let{ReportMedia.logo(it,w,options)}
@@ -93,6 +93,25 @@ object PdfReport {
                 line(tr("إجماليات الهاتشات","Hatch totals"),title)
                 table(listOf(tr("اسم الهاتش","Hatch name"),tr("الطيور","Birds"),tr("العمليات","Operations")),listOf(430,190,contentWidth-620),
                     rows.groupBy{it.hatchId}.map{(id,group)->val t=w.summarize(group);listOf(names[id]?.name?:tr("سجلات قديمة بلا اسم","Legacy unnamed records"),t.birds.toString(),t.hatches.toString())})
+            }
+            analytics?.let{a->
+                line(tr("إحصائيات العمل","Work analytics"),title)
+                line(tr("الفترة الحالية: ","Current: ")+a.currentRange)
+                line(tr("الفترة السابقة المماثلة: ","Previous equal-length period: ")+a.previousRange)
+                if(a.filters.isNotEmpty())a.filters.forEach{(k,v)->line(tr(when(k){"Customer"->"العميل";"Product"->"الصنف";"Method"->"الطريقة";else->"الهاتش"},k)+": "+v,small)}
+                val c=a.current;val p=a.previous
+                val measures=listOf(Triple(tr("الطيور","Birds"),c.birds,p.birds),Triple(tr("السجلات","Records"),c.records.toLong(),p.records.toLong()),Triple(tr("الهاتشات المختلفة","Distinct named hatches"),c.hatches.toLong(),p.hatches.toLong()),Triple(tr("العملاء","Customers"),c.customers.toLong(),p.customers.toLong()),Triple(tr("أيام العمل","Work days"),c.days.toLong(),p.days.toLong()),Triple(tr("السجلات القديمة بلا اسم","Legacy unnamed records"),c.unnamedRecords.toLong(),p.unnamedRecords.toLong()))
+                table(listOf(tr("المؤشر","Metric"),tr("الحالي","Current"),tr("السابق","Previous"),tr("التغير %","Change %")),listOf(280,160,160,contentWidth-600),measures.map{(label,now,prior)->listOf(label,now.toString(),prior.toString(),WorkAnalytics.percent(now,prior)?.toPlainString()?:tr("غير متاح","N/A"))})
+                line(tr("آخر ستة أشهر حتى نهاية الفترة","Six-month trend through selected end date"),title)
+                table(listOf(tr("من","From"),tr("إلى","To"),tr("الطيور","Birds"),tr("السجلات","Records")),listOf(180,180,210,contentWidth-570),a.months.map{listOf(it.range.from.toString(),it.range.to.toString(),it.birds.toString(),it.records.toString())})
+                fun activity(heading:String,rows:List<ActivityStats>){
+                    line(heading,title)
+                    table(listOf(tr("الاسم","Name"),tr("الطيور","Birds"),tr("السجلات","Records"),tr("أيام العمل","Work days")),listOf(330,160,140,contentWidth-630),rows.map{listOf(it.name.ifBlank{tr("سجلات قديمة بلا اسم","Legacy unnamed records")},it.birds.toString(),it.records.toString(),it.days.toString())})
+                }
+                activity(tr("نشاط الهاتشات","Hatch activity"),a.hatches)
+                activity(tr("نشاط العملاء","Customer activity"),a.customers)
+                line(tr("مقارنة استهلاك الأصناف","Product usage comparison"),title)
+                table(listOf(tr("الصنف","Product"),tr("الوحدة","Unit"),tr("الحالي","Current"),tr("السابق","Previous")),listOf(310,140,160,contentWidth-610),a.products.map{listOf(it.name,it.unit.ifBlank{tr("غير محددة","Unspecified")},it.current.toPlainString(),it.previous.toPlainString())})
             }
             if(options.detailed){
             line(tr("السجلات","Records"),title)

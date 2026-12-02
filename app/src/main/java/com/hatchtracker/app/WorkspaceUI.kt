@@ -358,6 +358,16 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         }
     }
     if(page=="reports"){
+        var includeAnalytics by rememberSaveable{mutableStateOf(false)}
+        val analyticsRange=AnalyticsRange(LocalDate.parse(from),LocalDate.parse(to))
+        val analyticsFilters=AnalyticsFilters(filterCustomer.ifBlank{null},filterProduct.ifBlank{null},filterMethod.ifBlank{null},filterHatch.ifBlank{null})
+        var computed by remember(value,analyticsRange,analyticsFilters){mutableStateOf<Result<AnalyticsSnapshot>?>(null)}
+        LaunchedEffect(value,analyticsRange,analyticsFilters){computed=withContext(Dispatchers.Default){runCatching{WorkAnalytics.calculate(value,analyticsRange,analyticsFilters)}}}
+        val analytics=computed?.getOrNull()
+        if(analytics!=null)WorkAnalyticsPanel(analytics,ar,includeAnalytics){includeAnalytics=it}
+        else Text(if(computed?.isFailure==true)tr("تعذر حساب الإحصائيات؛ التقارير الحالية متاحة.","Analytics unavailable; existing reports remain available.") else tr("جارٍ حساب الإحصائيات…","Calculating analytics…"),style=MaterialTheme.typography.bodySmall)
+        val selectedAnalytics=analytics.takeIf{includeAnalytics}
+        val canExport=!busy&&(!includeAnalytics||analytics!=null)
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){Column(Modifier.padding(12.dp)){
             SectionTitle(tr("تخصيص التقرير","Report options"))
             BoxWithConstraints(Modifier.fillMaxWidth()){
@@ -378,16 +388,16 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             }
         }}
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        Button(enabled=!busy,onClick={busy=true;scope.launch{try{exportBytes=withContext(Dispatchers.Default){Workbook.make(value,rows,true,options,from+" — "+to,ReportMedia.logo(context,value,options))};export.launch("HatchTracker-Report-"+from+"-"+to+".xlsx")}catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("تصدير Excel","Export Excel"))}
-        Button(enabled=!busy,onClick={busy=true;scope.launch{try{pdfBytes=withContext(Dispatchers.Default){PdfReport.make(value,rows,from,to,ar,options,context)};pdfPicker.launch("HatchTracker-Report-"+from+"-"+to+".pdf")}catch(e:Exception){error(e.localizedMessage?:"PDF generation failed")}finally{busy=false}}},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("تصدير PDF","Export PDF"))}
+        Button(enabled=canExport,onClick={busy=true;scope.launch{try{exportBytes=withContext(Dispatchers.Default){Workbook.make(value,rows,true,options,from+" — "+to,ReportMedia.logo(context,value,options),selectedAnalytics)};export.launch("HatchTracker-Report-"+from+"-"+to+".xlsx")}catch(e:Exception){error(e.localizedMessage?:"Export failed")}finally{busy=false}}},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("تصدير Excel","Export Excel"))}
+        Button(enabled=canExport,onClick={busy=true;scope.launch{try{pdfBytes=withContext(Dispatchers.Default){PdfReport.make(value,rows,from,to,ar,options,context,selectedAnalytics)};pdfPicker.launch("HatchTracker-Report-"+from+"-"+to+".pdf")}catch(e:Exception){error(e.localizedMessage?:"PDF generation failed")}finally{busy=false}}},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("تصدير PDF","Export PDF"))}
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{
-            val f=withContext(Dispatchers.IO){ReportShare.stage(context,"HatchTracker-Report-"+from+"-"+to+".xlsx",Workbook.make(value,rows,true,options,from+" — "+to,ReportMedia.logo(context,value,options)))}
+        OutlinedButton(enabled=canExport,onClick={busy=true;scope.launch{try{
+            val f=withContext(Dispatchers.IO){ReportShare.stage(context,"HatchTracker-Report-"+from+"-"+to+".xlsx",Workbook.make(value,rows,true,options,from+" — "+to,ReportMedia.logo(context,value,options),selectedAnalytics))}
             ReportShare.share(context,f,MasterWorkbook.MIME)
         }catch(e:Exception){error(e.localizedMessage?:"Share failed")}finally{busy=false}}},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("مشاركة Excel","Share Excel"))}
-        OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{
-            val f=withContext(Dispatchers.IO){ReportShare.stage(context,"HatchTracker-Report-"+from+"-"+to+".pdf",PdfReport.make(value,rows,from,to,ar,options,context))}
+        OutlinedButton(enabled=canExport,onClick={busy=true;scope.launch{try{
+            val f=withContext(Dispatchers.IO){ReportShare.stage(context,"HatchTracker-Report-"+from+"-"+to+".pdf",PdfReport.make(value,rows,from,to,ar,options,context,selectedAnalytics))}
             ReportShare.share(context,f,"application/pdf")
         }catch(e:Exception){error(e.localizedMessage?:"Share failed")}finally{busy=false}}},modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp)){Text(tr("مشاركة PDF","Share PDF"))}
         }

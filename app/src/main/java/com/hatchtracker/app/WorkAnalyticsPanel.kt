@@ -1,6 +1,8 @@
 package com.hatchtracker.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -50,7 +52,7 @@ import java.util.Locale
             HatchDivider()
             SectionTitle(tr("آخر 6 أشهر حتى نهاية الفترة","Six months ending at selected end date"))
             Text(tr("الشهر الأخير قد يكون غير مكتمل؛ الأرقام فعلية حتى تاريخ النهاية.","The last month may be partial; counts are actual through the selected end date."),style=MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 FilterChip(selected=!byRecords,onClick={byRecords=false},label={Text(tr("الطيور","Birds"))})
                 FilterChip(selected=byRecords,onClick={byRecords=true},label={Text(tr("السجلات","Records"))})
             }
@@ -61,7 +63,7 @@ import java.util.Locale
             }
             HatchDivider()
             SectionTitle(tr("الأكثر نشاطًا","Most active"))
-            Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
                 listOf("hatch" to tr("الهاتشات","Hatches"),"customer" to tr("العملاء","Customers"),"products" to tr("الاستهلاك","Usage")).forEach{(key,label)->
                     FilterChip(selected=category==key,onClick={category=key;all=false},label={Text(label)})
                 }
