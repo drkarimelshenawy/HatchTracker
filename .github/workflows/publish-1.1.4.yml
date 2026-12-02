@@ -1,0 +1,90 @@
+name: Publish HatchTracker 1.1.4 build 6
+on:
+  push:
+    branches: [release/hatchtracker-1.1.4-build6]
+    paths: ['.appcore/hatchtracker-1.1.4-accepted-transfer.json']
+permissions:
+  contents: write
+concurrency:
+  group: hatchtracker-release-1-1-4
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'drkarimelshenawy/HatchTracker' && github.ref == 'refs/heads/release/hatchtracker-1.1.4-build6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: 05f8aee7d1ff53527a81a63926cbd51734bd9a83
+      BRIDGE_TAG: hatchtracker-v1.1.4-vc6
+      TAG: v1.1.4
+      APK: HatchTracker-1.1.4-signed.apk
+      SIGNER: cb4fb170917ad565b33be0ebda9f7f97e2c21e59745739eba86253f6eff91c84
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check explicit owner acceptance and exact transfer receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=.appcore/hatchtracker-1.1.4-accepted-transfer.json
+          jq -e --arg source "$SOURCE" '.ownerAccepted==true and .source==$source and .versionName=="1.1.4" and .versionCode==6 and .build_run==46808448356' "$f" >/dev/null
+          bridge=$(jq -er '.bridge_commit' "$f")
+          digest=$(jq -er '.apk_sha256' "$f")
+          [[ "$bridge" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+          printf 'BRIDGE_COMMIT=%s\nEXPECTED_APK_SHA=%s\n' "$bridge" "$digest" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Retrieve only the verified immutable signed APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          origin="https://api.github.com/repos/drkarimelshenawy/AppCore"
+          dir="$RUNNER_TEMP/hatch-release"
+          mkdir -p "$dir"
+          ready=false
+          for i in $(seq 1 24); do
+            if curl -fsS --max-time 15 "$origin/releases/tags/$BRIDGE_TAG" -o "$dir/bridge.json" &&
+              jq -e --arg apk "$APK" '.draft==false and .prerelease==false and (.assets|length)==1 and .assets[0].name==$apk and .assets[0].state=="uploaded" and (.assets[0].digest|test("^sha256:[a-f0-9]{64}$"))' "$dir/bridge.json" >/dev/null; then ready=true; break; fi
+            sleep 10
+          done
+          test "$ready" = true
+          curl -fsS --max-time 20 "$origin/git/ref/tags/$BRIDGE_TAG" | jq -e --arg commit "$BRIDGE_COMMIT" '.object.type=="commit" and .object.sha==$commit' >/dev/null
+          sha=$(jq -er '.assets[0].digest | sub("^sha256:";"")' "$dir/bridge.json")
+          test "$sha" = "$EXPECTED_APK_SHA"
+          size=$(jq -er '.assets[0].size' "$dir/bridge.json")
+          [[ "$size" =~ ^[0-9]+$ ]] && ((size > 0 && size <= 104857600))
+          url="https://github.com/drkarimelshenawy/AppCore/releases/download/$BRIDGE_TAG/$APK"
+          jq -e --arg url "$url" '.assets[0].browser_download_url==$url' "$dir/bridge.json" >/dev/null
+          curl -fsSL --max-time 120 --max-filesize "$size" --proto '=https' --proto-redir '=https' "$url" -o "$dir/$APK"
+          test "$(stat -c %s "$dir/$APK")" = "$size"
+          printf '%s  %s\n' "$sha" "$dir/$APK" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$dir/$APK" > "$dir/signer.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $SIGNER" "$dir/signer.txt"
+          grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' "$dir/signer.txt"
+          "$tools/aapt" dump badging "$dir/$APK" | grep -F "package: name='com.hatchtracker.app' versionCode='6' versionName='1.1.4'"
+          printf 'APK_SHA=%s\nAPK_SIZE=%s\n' "$sha" "$size" >> "$GITHUB_ENV"
+      - name: Publish source repository release for AppCore discovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          gh api "repos/$repo/commits/$SOURCE" --jq '.sha' | grep -Fx "$SOURCE"
+          if ! gh release view "$TAG" --repo "$repo" >/dev/null 2>&1; then
+            gh release create "$TAG" "$RUNNER_TEMP/hatch-release/$APK" --repo "$repo" --target "$SOURCE" --title 'HatchTracker 1.1.4 — Build 6' --notes "Original signing certificate verified. Source $SOURCE; official build and signing run 46808448356. Owner-accepted cumulative Smart Update, storage reliability, FCM notification and adaptive header release. No AppCore update policy activated." --latest=false
+          fi
+          gh api "repos/$repo/git/ref/tags/$TAG" | jq -e --arg source "$SOURCE" '.object.type=="commit" and .object.sha==$source' >/dev/null
+          url="https://github.com/$repo/releases/download/$TAG/$APK"
+          gh api "repos/$repo/releases/tags/$TAG" | jq -e --arg sha "sha256:$APK_SHA" --argjson size "$APK_SIZE" --arg apk "$APK" --arg url "$url" '.draft==false and .prerelease==false and (.assets|length)==1 and .assets[0].name==$apk and .assets[0].state=="uploaded" and .assets[0].digest==$sha and .assets[0].size==$size and .assets[0].browser_download_url==$url' >/dev/null
+          curl -fsSL --max-time 120 --max-filesize "$APK_SIZE" --proto '=https' --proto-redir '=https' "$url" -o "$RUNNER_TEMP/public.apk"
+          printf '%s  %s\n' "$APK_SHA" "$RUNNER_TEMP/public.apk" | sha256sum -c -
+          echo "AppCore discoverable APK: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "SHA256: $APK_SHA" >> "$GITHUB_STEP_SUMMARY"
