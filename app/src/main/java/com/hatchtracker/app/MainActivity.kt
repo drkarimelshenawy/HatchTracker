@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
     @Composable private fun FoundationScreen(p: Preferences, save: (Preferences)->Unit, store: LocalStore, error:(String)->Unit) {
         fun tr(ar: String,en: String) = if(p.arabic) ar else en
         var page by rememberSaveable { mutableStateOf("home") }
+        var accountFromBackup by rememberSaveable{mutableStateOf(false)}
         var directory by rememberSaveable { mutableStateOf<CatalogKind?>(null) }
         var workingPage by rememberSaveable { mutableStateOf("home") }
         val workspaceStore=remember{WorkspaceStore(this)}
@@ -102,7 +103,7 @@ class MainActivity : ComponentActivity() {
         }
         fun choose(kind:StorageKind) { pending=kind; picker.launch(null) }
         BackHandler(enabled = directory != null || page != "home" || (p.completed&&workingPage!="home") || (!p.completed && p.step>0)) {
-            if(directory!=null) directory=null else if(page!="home") page=if(page in listOf("profile","account","about","updates","storage","backup","personalization","notifications"))"settings" else "home" else if(p.completed)workingPage="home" else save(p.copy(step=p.step-1))
+            if(directory!=null) directory=null else if(page=="account"&&accountFromBackup){accountFromBackup=false;page="backup"} else if(page!="home") page=if(page in listOf("profile","account","about","updates","storage","backup","personalization","notifications"))"settings" else "home" else if(p.completed)workingPage="home" else save(p.copy(step=p.step-1))
         }
         var editingWorkspace by remember { mutableStateOf(false) }
         var addRequested by rememberSaveable{mutableStateOf(false)}
@@ -176,8 +177,8 @@ class MainActivity : ComponentActivity() {
                     }
                     "account" -> {
                         Heading(tr("حسابي","My account"))
-                        AccountPanel(this@MainActivity,p.arabic,onContinue={page="settings"},onboarding=false)
-                        TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
+                        AccountPanel(this@MainActivity,p.arabic,onContinue={page=if(accountFromBackup)"backup" else "settings";accountFromBackup=false},onboarding=false)
+                        TextButton(onClick={page=if(accountFromBackup)"backup" else "settings";accountFromBackup=false}){Text(tr("تم","Done"))}
                     }
                     "storage" -> {
                         Heading(tr("ملفات العمل","Work files"))
@@ -190,7 +191,7 @@ class MainActivity : ComponentActivity() {
                     }
                     "backup" -> {
                         Heading(tr("النسخ الاحتياطي والمزامنة","Backup & sync"))
-                        SmartStoragePanel(p.arabic,onAccount={page="account"},onStorageChanged={save(store.read())})
+                        SmartStoragePanel(p.arabic,onAccount={accountFromBackup=true;page="account"},onStorageChanged={save(store.read())})
                         var legacy by rememberSaveable{mutableStateOf(false)}
                         TextButton(onClick={legacy=!legacy}){Text(tr("استيراد ملفات سابقة وخيارات إضافية","Import older files and more options"))}
                         if(legacy){BackupPanel(workspaceStore,p.arabic);ScheduledBackupPanel(p.arabic);RecoveryPanel(workspaceStore,p.arabic)}

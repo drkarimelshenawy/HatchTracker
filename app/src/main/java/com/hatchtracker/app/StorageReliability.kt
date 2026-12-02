@@ -21,7 +21,7 @@ internal object StorageReliability {
         }
     }
     fun error(status:Int,json:String):IOException {
-        val reasons=runCatching{
+        val reasons:Set<String> =runCatching{
             val e=JSONObject(json).getJSONObject("error")
             val result=mutableSetOf<String>()
             for(key in listOf("errors","details")){
