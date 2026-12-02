@@ -40,7 +40,7 @@ internal object DriveAuthorization {
     fun token(c:Context,a:GoogleAccountSession.Account)=grantedToken(request(c,a))
     fun renew(c:Context,a:GoogleAccountSession.Account,rejected:String):String{
         check(GoogleAccountSession.current(c)?.uid==a.uid)
-        try{Tasks.await(Identity.getAuthorizationClient(c).clearToken(ClearTokenRequest.Builder().setToken(rejected).build()),30,TimeUnit.SECONDS)}
+        try{Tasks.await(Identity.getAuthorizationClient(c).clearToken(ClearTokenRequest.builder().setToken(rejected).build()),30,TimeUnit.SECONDS)}
         catch(e:java.util.concurrent.ExecutionException){val cause=e.cause;if(cause is com.google.android.gms.common.api.ApiException)throw DriveAuthorizationFailure(cause.statusCode);throw e}
         return token(c,a)
     }
