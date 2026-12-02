@@ -169,7 +169,8 @@ internal fun hatchTypography():Typography{
         Surface(modifier=Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.surface){
             BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)){
                 // 40 dp logo + 7 dp brand gap + 48 dp theme touch target + row spacing.
-                val availableForName=(maxWidth-brandWidth-107.dp).coerceAtLeast(0.dp)
+                val headerWidth=maxWidth
+                val availableForName=(headerWidth-brandWidth-107.dp).coerceAtLeast(0.dp)
                 val inline=profile.isNotEmpty()&&availableForName>=nameWidth
                 Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
                     Row(Modifier.fillMaxWidth().heightIn(min=50.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -183,7 +184,7 @@ internal fun hatchTypography():Typography{
                         }
                     }
                     if(profile.isNotEmpty()&&!inline){
-                        EngineerHeaderCard(profileText,p.arabic,profileStyle,Modifier.align(Alignment.End).widthIn(max=maxWidth))
+                        EngineerHeaderCard(profileText,p.arabic,profileStyle,Modifier.align(Alignment.End).widthIn(max=headerWidth))
                     }
                 }
             }
