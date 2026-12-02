@@ -34,6 +34,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     CatalogKind.CUSTOMER->if(ar)"العملاء" else "Customers"
     CatalogKind.PRODUCT->if(ar)"الأصناف والتحصينات" else "Products"
     CatalogKind.METHOD->if(ar)"طرق التحصين" else "Methods"
+    CatalogKind.HATCH->if(ar)"إدارة الهاتشات" else "Hatch Manager"
 }
 @Composable fun CatalogLinks(ar:Boolean,open:(CatalogKind)->Unit){
     CatalogKind.entries.forEach{k->OutlinedButton(onClick={open(k)},modifier=Modifier.fillMaxWidth()){Text(kindLabel(k,ar))}}
@@ -56,6 +57,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var filterCustomer by rememberSaveable{mutableStateOf("")}
     var filterProduct by rememberSaveable{mutableStateOf("")}
     var filterMethod by rememberSaveable{mutableStateOf("")}
+    var filterHatch by rememberSaveable{mutableStateOf("")}
     var deleting by remember{mutableStateOf<Hatch?>(null)}
     var attachingId by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf<String?>(null)}
     val attaching=w?.records?.firstOrNull{it.id==attachingId}
@@ -109,7 +111,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     if(!newRecord&&edit==null){
     detail?.let{r->
         val names=value.items.associateBy{it.id}
-        PageHeading("Hatch "+r.number,r.day.toString())
+        PageHeading(value.hatchName(r),r.day.toString()+" · "+tr("عملية","Operation")+" #"+r.number)
         FormGroup(tr("بيانات التحصين","Vaccination details")){
             DetailLine(tr("العميل","Customer"),names[r.customerId]?.name.orEmpty())
             HatchDivider()
@@ -129,8 +131,8 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         return
     }
     customerHistory?.let{customer->
-        PageHeading(customer.name,tr("سجل العميل","Customer history"))
-        val records=value.records.filter{it.customerId==customer.id}.sortedWith(compareByDescending<Hatch>{it.day}.thenByDescending{it.number})
+        PageHeading(customer.name,if(customer.kind==CatalogKind.HATCH)tr("سجل الهاتش","Hatch history") else tr("سجل العميل","Customer history"))
+        val records=value.records.filter{if(customer.kind==CatalogKind.HATCH)it.hatchId==customer.id else it.customerId==customer.id}.sortedWith(compareByDescending<Hatch>{it.day}.thenByDescending{it.number})
         val t=value.summarize(records)
         SummaryTiles(tr("إجمالي الطيور","Birds") to t.birds.toString(),tr("الهاتشات","Hatches") to t.hatches.toString(),tr("العملاء","Customers") to t.customers.toString(),tr("أيام العمل","Working days") to t.days.toString())
         val used=value.items.filter{it.kind==CatalogKind.PRODUCT&&t.consumption.containsKey(it.id)}
@@ -139,21 +141,21 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         records.forEach{r->Card(onClick={detailId=r.id},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
             Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 HatchIconTile(R.drawable.ht_egg)
-                Column(Modifier.weight(1f)){Text("Hatch "+r.number,style=MaterialTheme.typography.titleMedium);Text(r.day.toString(),style=MaterialTheme.typography.bodySmall)}
+                Column(Modifier.weight(1f)){Text(value.hatchName(r),style=MaterialTheme.typography.titleMedium);Text(r.day.toString(),style=MaterialTheme.typography.bodySmall)}
                 Text(r.birds.toString(),style=MaterialTheme.typography.titleMedium)
             }
         }}
         if(records.isNotEmpty())OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch{try{
-            val f=withContext(Dispatchers.IO){ReportShare.stage(context,"HatchTracker-Customer.xlsx",Workbook.make(value,records,true,ReportOptions(),records.last().day.toString()+" — "+records.first().day,ReportMedia.logo(context,value,ReportOptions())))}
+            val f=withContext(Dispatchers.IO){ReportShare.stage(context,"HatchTracker-History.xlsx",Workbook.make(value,records,true,ReportOptions(),records.last().day.toString()+" — "+records.first().day,ReportMedia.logo(context,value,ReportOptions())))}
             ReportShare.share(context,f,MasterWorkbook.MIME)
-        }catch(e:Exception){error(e.localizedMessage?:"Share failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(tr("مشاركة تقرير العميل","Share customer report"))}
+        }catch(e:Exception){error(e.localizedMessage?:"Share failed")}finally{busy=false}}},modifier=Modifier.fillMaxWidth()){Text(if(customer.kind==CatalogKind.HATCH)tr("مشاركة تقرير الهاتش","Share hatch report") else tr("مشاركة تقرير العميل","Share customer report"))}
         TextButton(onClick={customerHistory=null}){Text(tr("رجوع","Back"))}
         return
     }
     }
     if((kind!=null||activeCatalog!=null)&&!newRecord&&edit==null){
         val k=kind?:activeCatalog!!
-        CatalogEditor(value,k,ar,busy,{item,done->try{persist(value.save(item),done)}catch(e:Exception){error(e.localizedMessage?:"Invalid item")}},{customerHistory=it},{id,delta->try{persist(value.moveProduct(id,delta))}catch(e:Exception){error(e.localizedMessage?:"Order failed")}})
+        CatalogEditor(value,k,ar,busy,{item,done->try{persist(value.save(item),done)}catch(e:Exception){error(e.localizedMessage?:"Invalid item")}},{customerHistory=it},{id,delta->try{persist(value.moveCatalog(id,delta))}catch(e:Exception){error(e.localizedMessage?:"Order failed")}},{id,done->try{persist(value.removeCatalog(id),done)}catch(e:Exception){error(e.localizedMessage?:"Cannot delete item")}})
         if(kind==null)TextButton(onClick={activeCatalog=null}){Text(tr("رجوع","Back"))}
         return
     }
@@ -166,8 +168,8 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         }) }
         return
     }
-    val rows=runCatching{value.filtered(LocalDate.parse(from),LocalDate.parse(to),filterCustomer.ifBlank{null},filterProduct.ifBlank{null},filterMethod.ifBlank{null})}.getOrNull()?.filter{r->
-        page!="records"||search.isBlank()||r.notes.contains(search,true)||r.number.toString()==search.trim()||value.items.any{it.id in listOf(r.customerId,r.methodId)&&it.name.contains(search,true)}
+    val rows=runCatching{value.filtered(LocalDate.parse(from),LocalDate.parse(to),filterCustomer.ifBlank{null},filterProduct.ifBlank{null},filterMethod.ifBlank{null},filterHatch.ifBlank{null})}.getOrNull()?.filter{r->
+        page!="records"||search.isBlank()||r.notes.contains(search,true)||r.number.toString()==search.trim()||value.items.any{it.id in listOf(r.customerId,r.methodId,r.hatchId)&&CatalogSearch.normalize(it.name).contains(CatalogSearch.normalize(search))}
     }
     if(page!="home")SectionTitle(if(page=="records")tr("السجلات","Records") else tr("التقارير","Reports"))
     val today=LocalDate.now()
@@ -211,20 +213,24 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         val selections=listOf(
             Triple(tr("العميل","Customer"),CatalogKind.CUSTOMER,filterCustomer),
             Triple(tr("الصنف","Product"),CatalogKind.PRODUCT,filterProduct),
-            Triple(tr("الطريقة","Method"),CatalogKind.METHOD,filterMethod)
+            Triple(tr("الطريقة","Method"),CatalogKind.METHOD,filterMethod),
+            Triple(tr("الهاتش","Hatch"),CatalogKind.HATCH,filterHatch)
         )
         @Composable fun filter(index:Int,modifier:Modifier){
             val (label,k,selected)=selections[index]
             CompactFilter(label,value.items.filter{it.kind==k},selected,all,modifier){id->
-                when(k){CatalogKind.CUSTOMER->filterCustomer=id;CatalogKind.PRODUCT->filterProduct=id;CatalogKind.METHOD->filterMethod=id}
+                when(k){CatalogKind.CUSTOMER->filterCustomer=id;CatalogKind.PRODUCT->filterProduct=id;CatalogKind.METHOD->filterMethod=id;CatalogKind.HATCH->filterHatch=id}
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()){
             if(maxWidth<300.dp||androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f){
-                Column(verticalArrangement=Arrangement.spacedBy(6.dp)){repeat(3){filter(it,Modifier.fillMaxWidth())}}
-            }else Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){repeat(3){filter(it,Modifier.weight(1f))}}
+                Column(verticalArrangement=Arrangement.spacedBy(6.dp)){repeat(4){filter(it,Modifier.fillMaxWidth())}}
+            }else Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
+                Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){filter(0,Modifier.weight(1f));filter(1,Modifier.weight(1f))}
+                Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){filter(2,Modifier.weight(1f));filter(3,Modifier.weight(1f))}
+            }
         }
-        if(listOf(filterCustomer,filterProduct,filterMethod).any{it.isNotBlank()})TextButton(onClick={filterCustomer="";filterProduct="";filterMethod=""}){Text(tr("مسح الفلاتر","Clear filters"))}
+        if(listOf(filterCustomer,filterProduct,filterMethod,filterHatch).any{it.isNotBlank()})TextButton(onClick={filterCustomer="";filterProduct="";filterMethod="";filterHatch=""}){Text(tr("مسح الفلاتر","Clear filters"))}
     }
     if(rows==null){Text(tr("تحقق من الفترة","Check date range"),color=MaterialTheme.colorScheme.error);return}
     val totals=value.summarize(rows)
@@ -241,7 +247,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             Card(onClick={detailId=r.id},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
                 Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     HatchIconTile(R.drawable.ht_egg)
-                    Column(Modifier.weight(1f)){Text(tr("هاتش ","Hatch ")+r.number);Text(value.items.firstOrNull{it.id==r.customerId}?.name.orEmpty(),style=MaterialTheme.typography.bodySmall)}
+                    Column(Modifier.weight(1f)){Text(value.hatchName(r));Text(value.items.firstOrNull{it.id==r.customerId}?.name.orEmpty(),style=MaterialTheme.typography.bodySmall)}
                     Column{Text(r.birds.toString()+" "+tr("طائر","birds"));Text(r.day.toString(),style=MaterialTheme.typography.labelSmall)}
                 }
             }
@@ -268,6 +274,8 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     }
     if(page=="home"){
         SettingsGroup(tr("الإدارة","Management")){
+            SettingsRow(tr("إدارة الهاتشات","Hatch Manager"),R.drawable.ht_egg){activeCatalog=CatalogKind.HATCH}
+            HatchDivider()
             SettingsRow(tr("العملاء","Customers"),R.drawable.ht_people){activeCatalog=CatalogKind.CUSTOMER}
             HatchDivider()
             SettingsRow(tr("الأصناف والتحصينات","Products"),R.drawable.ht_box){activeCatalog=CatalogKind.PRODUCT}
@@ -300,7 +308,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                             HatchIconTile(R.drawable.ht_egg)
                             Column(Modifier.weight(1f)){
-                                Text("Hatch "+r.number,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                                Text(value.hatchName(r),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
                                 Text(names[r.customerId]?:r.customerId,style=MaterialTheme.typography.bodyMedium)
                                 Text(names[r.methodId]?:r.methodId,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -360,7 +368,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         }
         if(exportMessage.isNotEmpty())Text(exportMessage)
     }
-    deleting?.let{r->AlertDialog(onDismissRequest={deleting=null},title={Text(tr("حذف السجل؟","Delete record?"))},text={Text(r.day.toString()+" · Hatch "+r.number)},confirmButton={TextButton(enabled=!busy,onClick={persist(value.copy(records=value.records.filterNot{it.id==r.id},attachments=value.attachments.filterNot{it.recordId==r.id})){deleting=null}}){Text(tr("حذف","Delete"))}},dismissButton={TextButton(onClick={deleting=null}){Text(tr("إلغاء","Cancel"))}})}
+    deleting?.let{r->AlertDialog(onDismissRequest={deleting=null},title={Text(tr("حذف السجل؟","Delete record?"))},text={Text(r.day.toString()+" · "+value.hatchName(r)+" #"+r.number)},confirmButton={TextButton(enabled=!busy,onClick={persist(value.copy(records=value.records.filterNot{it.id==r.id},attachments=value.attachments.filterNot{it.recordId==r.id})){deleting=null}}){Text(tr("حذف","Delete"))}},dismissButton={TextButton(onClick={deleting=null}){Text(tr("إلغاء","Cancel"))}})}
 }
 
 @Composable private fun CompactFilter(label:String,items:List<CatalogItem>,selected:String,empty:String,modifier:Modifier,change:(String)->Unit){
@@ -390,7 +398,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         }
     }
 }
-@Composable private fun CatalogEditor(w:Workspace,k:CatalogKind,ar:Boolean,busy:Boolean,save:(CatalogItem,()->Unit)->Unit,history:(CatalogItem)->Unit,move:(String,Int)->Unit){
+@Composable private fun CatalogEditor(w:Workspace,k:CatalogKind,ar:Boolean,busy:Boolean,save:(CatalogItem,()->Unit)->Unit,history:(CatalogItem)->Unit,move:(String,Int)->Unit,remove:(String,()->Unit)->Unit){
     fun tr(a:String,b:String)=if(ar)a else b
     var query by rememberSaveable{mutableStateOf("")}
     var editId by rememberSaveable{mutableStateOf<String?>(null)}
@@ -402,6 +410,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var notes by rememberSaveable{mutableStateOf("")}
     var form by rememberSaveable{mutableStateOf(false)}
     var archive by remember{mutableStateOf<CatalogItem?>(null)}
+    var deleteItem by remember{mutableStateOf<CatalogItem?>(null)}
     val items=w.items.filter{it.kind==k}
     fun clear(){editId=null;name="";unit="";phone="";address="";notes=""}
     PageHeading(kindLabel(k,ar),tr("إدارة البيانات المستخدمة في التسجيل","Manage your recording directory"))
@@ -419,20 +428,21 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
                     OutlinedTextField(notes,{notes=it},label={Text(tr("ملاحظات","Notes"))},modifier=Modifier.fillMaxWidth())
                 }
             }
-        },confirmButton={TextButton(enabled=!busy&&name.isNotBlank(),onClick={save(CatalogItem(edit?.id?:Workspace.newId(),k,name,unit,edit?.archived?:false,phone,address,notes)){clear();form=false}}){Text(tr("حفظ","Save"))}},
+        },confirmButton={TextButton(enabled=!busy&&name.isNotBlank(),onClick={save(CatalogItem(edit?.id?:Workspace.newId(),k,name,unit,edit?.archived?:false,phone,address,notes,edit?.pinned?:false)){clear();form=false}}){Text(tr("حفظ","Save"))}},
             dismissButton={TextButton(enabled=!busy,onClick={form=false}){Text(tr("إلغاء","Cancel"))}})
     }
     OutlinedTextField(query,{query=it},placeholder={Text(tr("بحث","Search"))},modifier=Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(16.dp),leadingIcon={Icon(painterResource(R.drawable.ht_search),null,Modifier.size(20.dp))})
-    val visible=items.filter{it.name.contains(query,true)}
+    val visible=CatalogSearch.matches(items,query)
     SectionTitle(tr("القائمة","Directory")+" ("+visible.size+")")
     if(visible.isEmpty())FormGroup(tr("لا توجد عناصر","No items")){Text(tr("اضغط إضافة جديد للبدء.","Tap Add new to get started."),style=MaterialTheme.typography.bodySmall)}
     visible.forEach{i->key(i.id){
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
             Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                    HatchIconTile(when(k){CatalogKind.CUSTOMER->R.drawable.ht_people;CatalogKind.PRODUCT->R.drawable.ht_box;CatalogKind.METHOD->R.drawable.ht_layers})
+                    HatchIconTile(when(k){CatalogKind.CUSTOMER->R.drawable.ht_people;CatalogKind.PRODUCT->R.drawable.ht_box;CatalogKind.METHOD->R.drawable.ht_layers;CatalogKind.HATCH->R.drawable.ht_egg})
                     Column(Modifier.weight(1f)){
                         Text(i.name,style=MaterialTheme.typography.titleMedium)
+                        if(i.pinned)Text(tr("مثبت","Pinned"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
                         if(i.unit.isNotBlank())Text(i.unit,style=MaterialTheme.typography.bodySmall)
                         if(i.archived)Text(tr("مؤرشف","Archived"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -442,17 +452,20 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
                         DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
                             DropdownMenuItem(text={Text(tr("تعديل","Edit"))},onClick={menu=false;editId=i.id;name=i.name;unit=i.unit;phone=i.phone;address=i.address;notes=i.notes;form=true})
                             DropdownMenuItem(text={Text(if(i.archived)tr("استعادة","Restore") else tr("أرشفة","Archive"))},onClick={menu=false;archive=i})
-                            if(k==CatalogKind.PRODUCT&&query.isBlank()){
+                            if(k!=CatalogKind.PRODUCT&&!i.archived)DropdownMenuItem(text={Text(if(i.pinned)tr("إلغاء التثبيت","Unpin") else tr("تثبيت","Pin"))},onClick={menu=false;save(i.copy(pinned=!i.pinned)){} })
+                            if(k!=CatalogKind.PRODUCT&&!w.isReferenced(i.id))DropdownMenuItem(text={Text(tr("حذف نهائي","Delete permanently"))},onClick={menu=false;deleteItem=i})
+                            if(query.isBlank()){
                                 DropdownMenuItem(text={Text(tr("تحريك لأعلى","Move up"))},onClick={menu=false;move(i.id,-1)})
                                 DropdownMenuItem(text={Text(tr("تحريك لأسفل","Move down"))},onClick={menu=false;move(i.id,1)})
                             }
                         }
                     }
                 }
-                if(k==CatalogKind.CUSTOMER)TextButton(onClick={history(i)}){Text(tr("سجل العميل","Customer history"))}
+                if(k==CatalogKind.CUSTOMER||k==CatalogKind.HATCH)TextButton(onClick={history(i)}){Text(if(k==CatalogKind.HATCH)tr("سجل الهاتش","Hatch history") else tr("سجل العميل","Customer history"))}
             }
         }
     }}
+    deleteItem?.let{i->AlertDialog(onDismissRequest={deleteItem=null},title={Text(tr("حذف نهائي؟","Delete permanently?"))},text={Text(i.name)},confirmButton={TextButton(enabled=!busy,onClick={remove(i.id){deleteItem=null}}){Text(tr("حذف","Delete"))}},dismissButton={TextButton(onClick={deleteItem=null}){Text(tr("إلغاء","Cancel"))}})}
     archive?.let{i->AlertDialog(onDismissRequest={archive=null},title={Text(if(i.archived)tr("استعادة العنصر؟","Restore item?") else tr("أرشفة العنصر؟","Archive item?"))},text={Text(i.name+" — "+tr("السجلات السابقة محفوظة.","Existing records are retained."))},confirmButton={TextButton(enabled=!busy,onClick={save(i.copy(archived=!i.archived)){archive=null}}){Text(tr("تأكيد","Confirm"))}},dismissButton={TextButton(onClick={archive=null}){Text(tr("إلغاء","Cancel"))}})}
 }
 @OptIn(ExperimentalFoundationApi::class)
@@ -463,6 +476,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     val initialAmounts=old?.consumption.orEmpty().mapValues{it.value.toPlainString()}
     var day by rememberSaveable(old?.id,start.toString()){mutableStateOf(initialDay)}
     var number by rememberSaveable(old?.id,start.toString()){mutableStateOf(initialNumber)}
+    var hatch by rememberSaveable(old?.id){mutableStateOf(old?.hatchId.orEmpty())}
     var customer by rememberSaveable(old?.id){mutableStateOf(old?.customerId.orEmpty())}
     var method by rememberSaveable(old?.id){mutableStateOf(old?.methodId.orEmpty())}
     var birds by rememberSaveable(old?.id){mutableStateOf(old?.birds?.toString().orEmpty())}
@@ -473,28 +487,28 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     )){mutableStateOf(initialAmounts)}
     var discard by rememberSaveable{mutableStateOf(false)}
     var submitted by rememberSaveable{mutableStateOf(false)}
-    val issues=if(submitted) HatchInputValidation.errors(w,old,day,number,customer,birds,method,amounts,ar) else emptyMap()
-    val requests=remember(w.items){(listOf("day","number","customer","birds","method")+w.items.map{"product:"+it.id}).associateWith{BringIntoViewRequester()}}
+    val issues=if(submitted) HatchInputValidation.errors(w,old,day,number,customer,birds,method,amounts,ar,hatch) else emptyMap()
+    val requests=remember(w.items){(listOf("day","number","hatch","customer","birds","method")+w.items.map{"product:"+it.id}).associateWith{BringIntoViewRequester()}}
     var attempt by remember{mutableIntStateOf(0)}
     LaunchedEffect(attempt){if(attempt>0)issues.keys.firstOrNull()?.let{requests[it]?.bringIntoView()}}
     @Composable fun issue(key:String){issues[key]?.let{Text(it,Modifier.bringIntoViewRequester(requireNotNull(requests[key])),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}}
-    val dirty=day!=initialDay||number!=initialNumber||customer!=old?.customerId.orEmpty()||method!=old?.methodId.orEmpty()||birds!=old?.birds?.toString().orEmpty()||notes!=old?.notes.orEmpty()||amounts.filterValues{it.isNotBlank()}!=initialAmounts
+    val dirty=day!=initialDay||number!=initialNumber||hatch!=old?.hatchId.orEmpty()||customer!=old?.customerId.orEmpty()||method!=old?.methodId.orEmpty()||birds!=old?.birds?.toString().orEmpty()||notes!=old?.notes.orEmpty()||amounts.filterValues{it.isNotBlank()}!=initialAmounts
     fun requestCancel(){if(!busy){if(dirty)discard=true else cancel()}}
     BackHandler{requestCancel()}
     PageHeading(if(old==null)tr("تسجيل Hatch جديد","New hatch") else tr("تعديل Hatch","Edit hatch"),tr("أدخل بيانات التحصين والكميات المستخدمة","Enter vaccination details and quantities"))
     FormGroup(tr("بيانات العملية","Hatch details")){
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
             DateField(tr("التاريخ","Day"),day,{day=it;runCatching{LocalDate.parse(it)}.getOrNull()?.let{d->number=if(old?.day==d)old.number.toString() else w.nextNumber(d).toString()}},ar,Modifier.weight(1f))
-            OutlinedTextField(number,{number=it},label={Text(tr("رقم الهاتش *","Hatch No. *"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.weight(1f),singleLine=true,isError=issues.containsKey("number"),supportingText=if(issues.containsKey("number")) {{issue("number")}} else null)
+            Column(Modifier.weight(1f)){Text(tr("رقم العملية التلقائي","Automatic operation no."),style=MaterialTheme.typography.labelSmall);Text("#"+number,style=MaterialTheme.typography.titleMedium);issue("number")}
         }
         issue("day")
-        SelectItem(tr("العميل *","Customer *"),w.items.filter{it.kind==CatalogKind.CUSTOMER&&(!it.archived||it.id==customer)},customer,{customer=it},tr("اختر","Choose"))
+        SmartCatalogField(tr("اسم الهاتش *","Hatch name *"),w,CatalogKind.HATCH,hatch,{hatch=it},ar,busy,addItem)
+        issue("hatch")
+        SmartCatalogField(tr("العميل *","Customer *"),w,CatalogKind.CUSTOMER,customer,{customer=it},ar,busy,addItem)
         issue("customer")
-        QuickAdd(tr("إضافة عميل","Add customer"),CatalogKind.CUSTOMER,busy,ar,addItem,{customer=it})
         OutlinedTextField(birds,{birds=it},label={Text(tr("عدد الطيور *","Flock Size *"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth(),singleLine=true,isError=issues.containsKey("birds"),supportingText=if(issues.containsKey("birds")) {{issue("birds")}} else null)
-        SelectItem(tr("الطريقة *","Method *"),w.items.filter{it.kind==CatalogKind.METHOD&&(!it.archived||it.id==method)},method,{method=it},tr("اختر","Choose"))
+        SmartCatalogField(tr("الطريقة *","Method *"),w,CatalogKind.METHOD,method,{method=it},ar,busy,addItem)
         issue("method")
-        QuickAdd(tr("إضافة طريقة تحصين","Add method"),CatalogKind.METHOD,busy,ar,addItem,{method=it})
     }
     FormGroup(tr("الأصناف المستخدمة","Product consumption")){
         Text(tr("أدخل الكميات المستخدمة فقط؛ اترك غير المستخدم فارغًا.","Enter only used quantities; leave unused products blank."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -515,9 +529,9 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     }
     fun submit(next:Boolean,attach:Boolean=false){
         submitted=true
-        val errors=HatchInputValidation.errors(w,old,day,number,customer,birds,method,amounts,ar)
+        val errors=HatchInputValidation.errors(w,old,day,number,customer,birds,method,amounts,ar,hatch)
         if(errors.isNotEmpty()){attempt++;return}
-        try{val r=Hatch(old?.id?:Workspace.newId(),LocalDate.parse(day),HatchInputValidation.normalized(number).toInt(),customer,HatchInputValidation.normalized(birds).toLong(),method,amounts.filterValues{it.isNotBlank()}.mapValues{HatchInputValidation.quantity(it.value)!!},notes);save(r,next,attach)}
+        try{val r=Hatch(old?.id?:Workspace.newId(),LocalDate.parse(day),HatchInputValidation.normalized(number).toInt(),customer,HatchInputValidation.normalized(birds).toLong(),method,amounts.filterValues{it.isNotBlank()}.mapValues{HatchInputValidation.quantity(it.value)!!},notes,hatch);save(r,next,attach)}
         catch(e:Exception){error(tr("راجع بيانات العملية ثم حاول مرة أخرى.","Review the hatch details and try again."))}
     }
     Button(enabled=!busy,onClick={submit(false)},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp)){Text(tr("حفظ","Save Hatch"))}
