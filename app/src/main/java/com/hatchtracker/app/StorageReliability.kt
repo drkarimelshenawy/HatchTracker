@@ -8,6 +8,7 @@ internal class DriveServiceFailure(val kind:DriveFailureKind,val status:Int=0,va
     fun diagnostic()=listOfNotNull("DRIVE",status.takeIf{it>0}?.toString(),reason,consumer?.let{"project "+it}).joinToString(" / ")
 }
 internal class DriveAuthorizationFailure(val status:Int):IOException("Google authorization "+status){fun diagnostic()="GOOGLE-AUTH / "+status}
+internal class DriveTokenExpired:IOException("Drive access token rejected")
 internal class LegacyStorageLink:IOException("Previous storage link")
 internal class DriveAccountMismatch:IOException("Drive account mismatch")
 internal object StorageReliability {
@@ -33,13 +34,20 @@ internal object StorageReliability {
             }
             result
         }.getOrDefault(emptySet())
-        if(status==401||status==403&&reasons.any{it.equals("insufficientPermissions",true)||it.equals("ACCESS_TOKEN_SCOPE_INSUFFICIENT",true)})return DriveConsentRequired()
+        if(status==401)return DriveTokenExpired()
+        if(status==403&&reasons.any{it.equals("insufficientPermissions",true)||it.equals("ACCESS_TOKEN_SCOPE_INSUFFICIENT",true)})return DriveConsentRequired()
         val consumer=runCatching{
             val details=JSONObject(json).getJSONObject("error").optJSONArray("details")?:return@runCatching null
             (0 until details.length()).mapNotNull{i->details.optJSONObject(i)?.optJSONObject("metadata")?.optString("consumer")?.let{Regex("^projects/([0-9]{1,20})$").matchEntire(it)?.groupValues?.get(1)}}.firstOrNull()
         }.getOrNull()
         val reason=reasons.firstOrNull{it.matches(Regex("[A-Za-z0-9_]{1,64}"))}
         return DriveServiceFailure(classify(status,reasons),status,consumer,reason)
+    }
+    fun retryable(e:Exception):Boolean=when(e){
+        is DriveServiceFailure->e.kind in setOf(DriveFailureKind.NETWORK,DriveFailureKind.THROTTLED)
+        is DriveAuthorizationFailure->e.status in setOf(7,8,14,15,17)
+        is java.net.SocketException,is java.net.SocketTimeoutException,is java.net.UnknownHostException,is java.util.concurrent.TimeoutException->true
+        else->false
     }
     fun canWriteFolder(canList:Boolean,canAdd:Boolean,trashed:Boolean)=canList&&canAdd&&!trashed
 }

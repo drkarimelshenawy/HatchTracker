@@ -8,6 +8,9 @@ import java.time.LocalDate
 
 internal object SmartStoragePrefs {
     private fun p(c:Context)=c.getSharedPreferences("smart-storage-v1",Context.MODE_PRIVATE)
+    @Synchronized fun deviceIdentity(c:Context):String=p(c).getString("driveDeviceIdentity",null)?:java.util.UUID.randomUUID().toString().also{check(p(c).edit().putString("driveDeviceIdentity",it).commit())}
+    fun backupGeneration(c:Context)=p(c).getString("backupGeneration","v1")?:"v1"
+    fun newBackupGeneration(c:Context){check(p(c).edit().putString("backupGeneration",java.util.UUID.randomUUID().toString()).commit())}
     fun localAuto(c:Context)=p(c).getBoolean("localAuto",false)
     fun driveUid(c:Context)=p(c).getString("driveUid","").orEmpty()
     fun discoveryAllowed(c:Context)=p(c).getBoolean("discover",true)
@@ -34,6 +37,8 @@ internal object SmartStoragePrefs {
     fun syncStatus(c:Context,state:String){p(c).edit().putString("syncState",state).apply()}
     fun status(c:Context,cloud:Boolean)=p(c).getString(if(cloud)"driveState" else "localState","").orEmpty()
     fun status(c:Context,cloud:Boolean,state:String){p(c).edit().putString(if(cloud)"driveState" else "localState",state).apply()}
+    fun driveDiagnostic(c:Context):String=p(c).getString("driveDiagnostic","").orEmpty()
+    fun driveDiagnostic(c:Context,e:Exception?){val value=when(e){is DriveServiceFailure->e.diagnostic();is DriveAuthorizationFailure->e.diagnostic();is DriveConsentRequired->"DRIVE / CONSENT_REQUIRED";is SmartStorageConflict->"DRIVE / CONFLICT";is DriveAccountMismatch->"DRIVE / ACCOUNT_MISMATCH";null->"";else->if(StorageReliability.retryable(e))"DRIVE / TEMPORARY_CONNECTION" else "DRIVE / OPERATION_INCOMPLETE"};p(c).edit().putString("driveDiagnostic",value).apply()}
     private fun key(c:Context,cloud:Boolean)=if(cloud)"drive:"+driveUid(c) else "local"
     fun due(c:Context,cloud:Boolean,hash:String):Boolean{
         val key=key(c,cloud)
@@ -137,6 +142,7 @@ internal object SmartStorageCoordinator {
             SmartStoragePrefs.enableDriveBackup(c,false)
             SmartStoragePrefs.enableLocal(c,false)
             BackupPasswordVault.set(c,value)
+            SmartStoragePrefs.newBackupGeneration(c)
         }
     }
     fun legacyActive(c:Context):Boolean{
@@ -248,15 +254,15 @@ class SmartStorageWorker(context:Context,parameters:WorkerParameters):Worker(con
         fun attempt(cloud:Boolean,action:()->Boolean){
             try{action()}
             catch(e:DriveConsentRequired){SmartStoragePrefs.status(c,cloud,"permission")}
-            catch(e:DriveAuthorizationFailure){SmartStoragePrefs.status(c,cloud,"auth_"+e.status)}
+            catch(e:DriveAuthorizationFailure){SmartStoragePrefs.status(c,cloud,"auth_"+e.status);if(cloud)SmartStoragePrefs.driveDiagnostic(c,e);if(StorageReliability.retryable(e))retry=true}
             catch(e:SmartStorageConflict){SmartStoragePrefs.status(c,cloud,"conflict")}
-            catch(e:DriveServiceFailure){SmartStoragePrefs.status(c,cloud,e.kind.name.lowercase(java.util.Locale.ROOT));if(e.kind in setOf(DriveFailureKind.NETWORK,DriveFailureKind.THROTTLED))retry=true}
-            catch(e:Exception){SmartStoragePrefs.status(c,cloud,"pending");retry=true}
+            catch(e:DriveServiceFailure){SmartStoragePrefs.status(c,cloud,e.kind.name.lowercase(java.util.Locale.ROOT));if(cloud)SmartStoragePrefs.driveDiagnostic(c,e);if(StorageReliability.retryable(e))retry=true}
+            catch(e:Exception){SmartStoragePrefs.status(c,cloud,"pending");if(cloud)SmartStoragePrefs.driveDiagnostic(c,e);if(StorageReliability.retryable(e)||!cloud)retry=true}
         }
         if(SmartStoragePrefs.localAuto(c))attempt(false){SmartStorageCoordinator.backup(c,false,true)}
-        if(SmartStoragePrefs.sync(c))try{SmartStorageCoordinator.sync(c)}catch(_:DriveConsentRequired){SmartStoragePrefs.syncStatus(c,"permission")}catch(e:DriveAuthorizationFailure){SmartStoragePrefs.syncStatus(c,"auth_"+e.status)}catch(_:SmartStorageConflict){SmartStoragePrefs.syncStatus(c,"conflict")}catch(_:LegacyStorageLink){SmartStoragePrefs.syncStatus(c,"legacy")}catch(e:DriveServiceFailure){SmartStoragePrefs.syncStatus(c,e.kind.name.lowercase(java.util.Locale.ROOT));if(e.kind in setOf(DriveFailureKind.NETWORK,DriveFailureKind.THROTTLED))retry=true}catch(_:Exception){SmartStoragePrefs.syncStatus(c,"pending");retry=true}
+        if(SmartStoragePrefs.sync(c))try{SmartStorageCoordinator.sync(c)}catch(_:DriveConsentRequired){SmartStoragePrefs.syncStatus(c,"permission")}catch(e:DriveAuthorizationFailure){SmartStoragePrefs.syncStatus(c,"auth_"+e.status);SmartStoragePrefs.driveDiagnostic(c,e);if(StorageReliability.retryable(e))retry=true}catch(_:SmartStorageConflict){SmartStoragePrefs.syncStatus(c,"conflict")}catch(_:LegacyStorageLink){SmartStoragePrefs.syncStatus(c,"legacy")}catch(e:DriveServiceFailure){SmartStoragePrefs.syncStatus(c,e.kind.name.lowercase(java.util.Locale.ROOT));SmartStoragePrefs.driveDiagnostic(c,e);if(StorageReliability.retryable(e))retry=true}catch(e:Exception){SmartStoragePrefs.syncStatus(c,"pending");SmartStoragePrefs.driveDiagnostic(c,e);if(StorageReliability.retryable(e))retry=true}
         // Independent cloud backup is still safe even when synchronization detects a conflict.
         if(SmartStoragePrefs.driveAuto(c))attempt(true){SmartStorageCoordinator.backup(c,true,true)}
-        return if(retry)Result.retry() else Result.success()
+        return if(retry&&runAttemptCount<5)Result.retry() else Result.success()
     }
 }

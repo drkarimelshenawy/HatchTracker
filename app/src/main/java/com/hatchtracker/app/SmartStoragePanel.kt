@@ -46,6 +46,7 @@ import java.time.format.DateTimeFormatter
     var driveBackupState by remember{mutableStateOf(SmartStoragePrefs.status(c,true))}
     var restoreKeyEntry by remember{mutableStateOf<SmartBackupEntry?>(null)}
     var driveFailure by remember{mutableStateOf("")}
+    var lastDiagnostic by remember{mutableStateOf(SmartStoragePrefs.driveDiagnostic(c))}
     var localEntries by remember{mutableStateOf(emptyList<SmartBackupEntry>())}
     var driveEntries by remember{mutableStateOf(emptyList<SmartBackupEntry>())}
     var localState by remember{mutableStateOf("")}
@@ -122,12 +123,12 @@ import java.time.format.DateTimeFormatter
                         }}
                         check(GoogleAccountSession.current(c)?.uid==a.uid)
                         // A readable account may restore even before a writable folder is ready.
-                        if(found.verified.getOrNull()!=null)SmartStoragePrefs.link(c,a.uid)
+                        if(found.verified.getOrNull()!=null){SmartStoragePrefs.link(c,a.uid);SmartStoragePrefs.driveDiagnostic(c,null)}
                         driveReadable=true;driveEntries=found.entries;drivePath=found.verified.getOrNull()?.path?:found.path.orEmpty()
                         driveReady=found.verified.getOrNull()!=null
                         driveState=if(found.conflict)"conflict" else if(driveReady)"ready" else if(found.verified.isFailure)"error" else "setup"
-                        found.verified.exceptionOrNull()?.let{if(it is Exception)driveFailure=failure(it)}
-                    }catch(e:CancellationException){throw e}catch(e:DriveConsentRequired){driveState="permission";driveFailure=failure(e)}catch(e:SmartStorageConflict){driveState="conflict";driveFailure=failure(e)}catch(e:Exception){driveState="error";driveFailure=failure(e)}
+                        found.verified.exceptionOrNull()?.let{if(it is Exception){driveFailure=failure(it);SmartStoragePrefs.driveDiagnostic(c,it)}}
+                    }catch(e:CancellationException){throw e}catch(e:DriveConsentRequired){driveState="permission";driveFailure=failure(e)}catch(e:SmartStorageConflict){driveState="conflict";driveFailure=failure(e)}catch(e:Exception){driveState="error";driveFailure=failure(e);SmartStoragePrefs.driveDiagnostic(c,e)}
                 }else driveState="permission"
             }finally{
                 autoLocal=SmartStoragePrefs.localAuto(c);autoDrive=SmartStoragePrefs.driveAuto(c);autoSync=SmartStoragePrefs.sync(c)
@@ -222,6 +223,7 @@ import java.time.format.DateTimeFormatter
     LaunchedEffect(Unit){refresh()}
     LaunchedEffect(Unit){while(true){
         delay(2500)
+        lastDiagnostic=SmartStoragePrefs.driveDiagnostic(c)
         localBackupState=SmartStoragePrefs.status(c,false);driveBackupState=SmartStoragePrefs.status(c,true)
         localTime=SmartStoragePrefs.localTime(c);driveTime=SmartStoragePrefs.driveTime(c);syncTime=SmartStoragePrefs.syncTime(c);syncState=SmartStoragePrefs.syncStatus(c)
     }}
@@ -247,10 +249,11 @@ import java.time.format.DateTimeFormatter
         if(autoLocal&&localBackupState=="pending")small(tr("النسخ التلقائي في الانتظار.","Automatic backup pending."))
     }
     FormGroup("Google Drive"){
-        Text(when{driveReady->tr("متصل","Connected");driveReadable->tr("يمكن استعادة النسخ؛ يلزم التحقق للحفظ.","Restore available; verify to back up.");driveState=="account"->tr("اربط حساب Google","Connect Google account");driveState=="error"->tr("تعذر الاتصال","Unable to connect");else->tr("غير متصل","Not connected")},color=if(driveReady)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(when{driveReady->tr("متصل","Connected");driveReadable->tr("يمكن استعادة النسخ؛ يلزم التحقق للحفظ.","Restore available; verify to back up.");driveState=="account"->tr("اربط حساب Google","Connect Google account");driveState=="error"&&SmartStoragePrefs.driveLinked(c)->tr("الربط محفوظ — الاتصال غير متاح مؤقتًا","Link retained — connection unavailable");driveState=="error"->tr("تعذر الاتصال","Unable to connect");else->tr("غير متصل","Not connected")},color=if(driveReady)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         if(driveReadable)account?.let{small(it.email)}
         if(driveReady&&drivePath.isNotBlank())small(drivePath)
         if(driveFailure.isNotBlank())Text(driveFailure,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+        else if(lastDiagnostic.isNotBlank()&&(driveBackupState!="verified"||syncState!="verified"))small(lastDiagnostic)
         if(!driveReady)Button(enabled=!busy,onClick={connectDrive()},modifier=Modifier.fillMaxWidth()){Text(if(driveState=="error")tr("إعادة المحاولة","Retry") else tr("ربط Google Drive","Connect Google Drive"))}
         if(driveReady||driveReadable){
             if(setup&&driveReady)DetailLine(tr("آخر حفظ سحابي","Last cloud backup"),date(driveTime))

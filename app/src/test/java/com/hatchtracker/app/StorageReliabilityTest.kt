@@ -23,7 +23,7 @@ class StorageReliabilityTest {
         assertEquals("85827306772",failure.consumer)
         assertTrue(failure.diagnostic().contains("DRIVE / 403"))
         assertEquals("GOOGLE-AUTH / 10",DriveAuthorizationFailure(10).diagnostic())
-        assertTrue(StorageReliability.error(401,"{}") is DriveConsentRequired)
+        assertTrue(StorageReliability.error(401,"{}") is DriveTokenExpired)
     }
     @Test fun doesNotExposeUntrustedConsumerMetadata(){
         val failure=StorageReliability.error(403,"""{"error":{"details":[{"reason":"SERVICE_DISABLED","metadata":{"consumer":"private@example.com"}}]}}""") as DriveServiceFailure
