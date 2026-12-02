@@ -91,10 +91,10 @@ object PdfReport {
                 rows.groupBy{it.customerId}.map{(id,group)->val t=w.summarize(group);listOf(names[id]?.name?:id,t.birds.toString(),t.hatches.toString())})
             if(options.detailed){
             line(tr("السجلات","Records"),title)
-            table(listOf(tr("التاريخ","Day"),"Hatch",tr("العميل","Customer"),tr("الطيور","Birds"),tr("الطريقة","Method")),listOf(110,80,260,120,contentWidth-570),rows.map{r->listOf(r.day.toString(),r.number.toString(),names[r.customerId]?.name?:r.customerId,r.birds.toString(),names[r.methodId]?.name?:r.methodId)})
+            table(listOf(tr("التاريخ","Day"),"Hatch",tr("العميل","Customer"),tr("الطيور","Birds"),tr("الطريقة","Method")),listOf(110,160,180,120,contentWidth-570),rows.map{r->listOf(r.day.toString(),w.hatchName(r),names[r.customerId]?.name?:r.customerId,r.birds.toString(),names[r.methodId]?.name?:r.methodId)})
             line(tr("تفاصيل الاستهلاك والمرفقات","Consumption and attachments"),title)
             rows.forEach{r->
-                line(r.day.toString()+"  |  Hatch "+r.number+"  |  "+(names[r.customerId]?.name?:r.customerId))
+                line(r.day.toString()+"  |  "+w.hatchName(r)+" (#"+r.number+")  |  "+(names[r.customerId]?.name?:r.customerId))
                 r.consumption.forEach{(id,amount)->line("  "+(names[id]?.name?:id)+": "+amount.toPlainString()+" "+(names[id]?.unit?:""),small)}
                 if(options.notes&&r.notes.isNotBlank())line(tr("ملاحظات: ","Notes: ")+r.notes,small)
                 if(options.attachmentReferences)w.attachments.filter{it.recordId==r.id}.forEach{line(tr("مرفق: ","Attachment: ")+it.name+(if(options.notes&&it.notes.isNotBlank())" — "+it.notes else ""),small)}

@@ -197,6 +197,8 @@ class MainActivity : ComponentActivity() {
                             SettingsRow(tr("الملف التعريفي المهني","Professional profile"),R.drawable.ht_person){page="profile"}
                         }
                         SettingsGroup(tr("الإدارة","Management")){
+                            SettingsRow(tr("إدارة الهاتشات","Hatch Manager"),R.drawable.ht_egg){directory=CatalogKind.HATCH}
+                            HatchDivider()
                             SettingsRow(tr("العملاء","Customers"),R.drawable.ht_people){directory=CatalogKind.CUSTOMER}
                             HatchDivider()
                             SettingsRow(tr("الأصناف والتحصينات","Products"),R.drawable.ht_box){directory=CatalogKind.PRODUCT}

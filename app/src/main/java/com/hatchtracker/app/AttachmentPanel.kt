@@ -73,7 +73,7 @@ import java.util.UUID
         }
         capturePath=""
     }
-    PageHeading(tr("مرفقات الهاتش","Hatch attachments")+" "+r.number,tr("الصور والملفات المرتبطة بالسجل","Images and documents linked to this record"))
+    PageHeading(tr("مرفقات الهاتش","Hatch attachments")+" — "+w.hatchName(r),tr("الصور والملفات المرتبطة بالسجل","Images and documents linked to this record"))
     Text(tr("تُحفظ المرفقات تلقائيًا.","Attachments are saved automatically."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
     Button(enabled=!busy&&!running,onClick={picker.launch(arrayOf("image/*","application/pdf"))},modifier=Modifier.weight(1f),shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp)){Text(tr("صور أو PDF","Images or PDF"))}
