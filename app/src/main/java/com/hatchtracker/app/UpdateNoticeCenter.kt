@@ -52,7 +52,7 @@ internal object UpdateNoticeCenter {
     fun reconcileLive(c:Context){
         cleanupInstalled(c)
         if(active(c)==0L||!AppCoreInstallation.configured())return
-        runCatching{UpdateClient(c.applicationContext).check()}.onSuccess{reconcile(c,it)}
+        runCatching{reconcile(c,UpdateClient(c.applicationContext).checkForNotice())}
     }
     @Synchronized fun postVerified(c:Context,current:UpdateClient.Published):Boolean{
         if(!allowed(c))return false
@@ -87,10 +87,10 @@ internal object UpdateNoticeCenter {
         if(!allowed(c))return
         val code=UpdateNoticeContract.parse(data,BuildConfig.VERSION_CODE.toLong())?:return
         // Even a duplicate payload is revalidated so a stopped policy removes a stale notice.
-        val current=try{UpdateClient(c.applicationContext).check()}catch(_:Exception){return}
+        val current=try{UpdateClient(c.applicationContext).checkForNotice()}catch(_:Exception){return}
         reconcile(c,current)
         if(current==null||!UpdateNoticeContract.matches(code,current.release,BuildConfig.VERSION_CODE.toLong(),System.currentTimeMillis()))return
-        if(postVerified(c,current))events.tryEmit(code)
+        if(runCatching{postVerified(c,current)}.getOrDefault(false))events.tryEmit(code)
     }
     @Synchronized fun tapCode(c:Context,intent:Intent?):Long?{
         if(intent?.action!=OPEN)return null

@@ -26,9 +26,11 @@ class UpdateClient(private val context:Context){
         instanceFollowRedirects=false;connectTimeout=12000;readTimeout=20000;useCaches=false
         setRequestProperty("Cache-Control","no-cache")
     }
-    fun check():Published?{
+    fun check():Published?=checkPolicy(false)
+    internal fun checkForNotice():Published?=checkPolicy(true)
+    private fun checkPolicy(notice:Boolean):Published?{
         check(AppCoreInstallation.configured()){"Update service is not configured"}
-        val c=connection(URL(endpoint))
+        val c=connection(URL(endpoint)).apply{if(notice){connectTimeout=3000;readTimeout=5000}}
         try{
             val code=c.responseCode
             if(code==404)return null

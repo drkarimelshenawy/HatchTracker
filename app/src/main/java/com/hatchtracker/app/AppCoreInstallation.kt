@@ -74,8 +74,8 @@ object AppCoreInstallation {
         val c=context.applicationContext
         executor.execute{
             try{
-                // Update topic uses existing consent and token lifecycle; opt-out is independent of registry success.
-                syncUpdateTopic(c)
+                // Opt-out is independent of registry success.
+                if(!enabled(c))syncUpdateTopic(c)
                 val app=FirebaseApp.getInstance()
                 val auth=FirebaseAuth.getInstance(app)
                 val user=auth.currentUser?:Tasks.await(auth.signInAnonymously(),20,TimeUnit.SECONDS).user
@@ -124,6 +124,8 @@ object AppCoreInstallation {
                 }catch(e:Exception){p.edit().putString("push","pending").apply()}
             }catch(e:Exception){prefs(c).edit().putString("registration","pending").apply()}
             finally{
+                // Subscribe after ordinary registration; failure cannot block ordinary push work.
+                if(enabled(c))syncUpdateTopic(c)
                 val again=synchronized(refreshLock){busy.set(false);refreshAgain.getAndSet(false)}
                 if(again)refresh(c,true)
             }
@@ -171,7 +173,7 @@ object AppCoreInstallation {
 class HatchMessagingService:FirebaseMessagingService(){
     override fun onNewToken(token:String){AppCoreInstallation.refresh(applicationContext,true)}
     override fun onMessageReceived(message:RemoteMessage){
-        if(message.data["type"]==UpdateNoticeContract.TYPE)UpdateNoticeCenter.receive(applicationContext,message.data)
+        if(message.data["type"]==UpdateNoticeContract.TYPE)runCatching{UpdateNoticeCenter.receive(applicationContext,message.data)}
         else AppCoreInstallation.receive(applicationContext,message)
     }
 }

@@ -56,7 +56,7 @@ internal class HatchUpdateSession(private val activity:Activity,private val scop
             try{
                 val current=withContext(Dispatchers.IO){
                     val policy=engine.check()
-                    UpdateNoticeCenter.reconcile(activity.applicationContext,policy)
+                    runCatching{UpdateNoticeCenter.reconcile(activity.applicationContext,policy)}
                     val suppressed=!manual&&MaintenanceClient(activity.applicationContext).read()?.maintenance==true
                     if(suppressed)null else policy
                 }
@@ -72,7 +72,7 @@ internal class HatchUpdateSession(private val activity:Activity,private val scop
                 if(release!=next){dropFile();bytes.value=Transfer(0,next.release.size)}
                 // Foreground detection also posts one system notification, as explicitly requested.
                 // The same persisted build dedup is used by FCM reception and this UI path.
-                withContext(Dispatchers.IO){UpdateNoticeCenter.postVerified(activity.applicationContext,next)}
+                withContext(Dispatchers.IO){runCatching{UpdateNoticeCenter.postVerified(activity.applicationContext,next)}}
                 release=next
                 stage=if(file?.isFile==true)Stage.READY else Stage.AVAILABLE
                 visible=true

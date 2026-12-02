@@ -7,7 +7,7 @@ class UpdateNoticeContractTest {
     private val release=AppCoreContract.Release(2,"hatchtracker","android","production","published",6,false,0,
         "https://github.com/drkarimelshenawy/HatchTracker/releases/download/v1.1.4/HatchTracker.apk",100,"a".repeat(64),"b".repeat(64))
     @Test fun canonicalNoticeAndRejectWrongTargets(){
-        assertEquals(6L,UpdateNoticeContract.parse(payload,5))
+        assertEquals(6L,UpdateNoticeContract.parse(payload,5)?:-1L)
         listOf("type" to "other","appcoreNotificationId" to "bad/id","projectId" to "exmore","platform" to "web","channel" to "pilot").forEach{assertNull(UpdateNoticeContract.parse(payload+it,5))}
         payload.keys.forEach{assertNull(UpdateNoticeContract.parse(payload-it,5))}
     }

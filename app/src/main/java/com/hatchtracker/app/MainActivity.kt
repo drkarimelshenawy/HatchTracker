@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
             var updateRoute by remember { mutableIntStateOf(0) }
             LaunchedEffect(updateForeground,p.completed){
                 if(updateForeground){
-                    withContext(Dispatchers.IO){UpdateNoticeCenter.reconcileLive(this@MainActivity.applicationContext)}
+                    withContext(Dispatchers.IO){runCatching{UpdateNoticeCenter.reconcileLive(this@MainActivity.applicationContext)}}
                     if(p.completed&&updateTap==null)updates.check(false)
                 }
             }
@@ -90,8 +90,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(updateForeground,p.completed){
                 if(updateForeground&&p.completed)UpdateNoticeCenter.foregroundEvents.collectLatest{code->
                     snapshotFlow{updates.busy}.first{!it}
-                    if(updateTap==null&&updates.release?.release?.versionCode!=code)updates.check(true,code)
-                    else if(updateTap==null)updates.reopen()
+                    if(updateTap==null&&AppCoreInstallation.enabled(this@MainActivity))updates.check(true,code)
                 }
             }
             fun save(value: Preferences) {
