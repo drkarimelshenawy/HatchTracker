@@ -30,11 +30,14 @@ internal data class HatchDraft(
                 old?.birds?.toString().orEmpty(),old?.notes.orEmpty(),old?.consumption.orEmpty().mapValues{it.value.toPlainString()})
         }
         fun fingerprint(r:Hatch):String{
-            val obj=JSONObject().put("id",r.id).put("day",r.day.toString()).put("number",r.number).put("hatch",r.hatchId)
-                .put("customer",r.customerId).put("birds",r.birds).put("method",r.methodId).put("notes",r.notes)
-            val amounts=JSONObject();r.consumption.toSortedMap().forEach{(k,v)->amounts.put(k,v.toPlainString())}
-            obj.put("amounts",amounts)
-            return MessageDigest.getInstance("SHA-256").digest(obj.toString().toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
+            val fields=listOf(r.id,r.day.toString(),r.number.toString(),r.hatchId,r.customerId,r.birds.toString(),r.methodId,r.notes)+
+                r.consumption.toSortedMap().flatMap{(k,v)->listOf(k,v.toPlainString())}
+            val digest=MessageDigest.getInstance("SHA-256")
+            fields.forEach{field->
+                val bytes=field.toByteArray(Charsets.UTF_8)
+                digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array());digest.update(bytes)
+            }
+            return digest.digest().joinToString(""){"%02x".format(it)}
         }
     }
 }

@@ -52,6 +52,22 @@ class StorageDeviceTest {
         try{work()}catch(e:Exception){failed=true}
         assertTrue("Expected rejection",failed)
     }
+    @Test fun draftPersistenceIsolatedFromSavedWork(){
+        guard();val a=Isolated(ctx)
+        try{
+            val workspace=WorkspaceStore(a);val before=workspace.read()
+            val drafts=HatchDraftStore(a)
+            val initial=HatchDraft.start(before,null,LocalDate.parse("2026-12-02"))
+            val saved=drafts.save(initial.copy(hatch=DraftChoice(text="دلتا"),birds="١٢",notes="QA draft",amounts=mapOf("product-1" to "١٫")))
+            assertEquals(saved,HatchDraftStore(a).read("new"))
+            assertEquals(before,workspace.read())
+            val newer=drafts.save(saved.copy(notes="more text"))
+            rejected{drafts.clear(saved,exact=true)}
+            assertEquals(newer,HatchDraftStore(a).read("new"))
+            drafts.clear(newer,exact=true)
+            assertNull(HatchDraftStore(a).read("new"));assertEquals(before,workspace.read())
+        }finally{a.getSharedPreferences("hatch-drafts-v1",Context.MODE_PRIVATE).edit().clear().commit();a.clean()}
+    }
     @Test fun localDurabilityAndNewDeviceRestore(){
         guard();val a=Isolated(ctx);val b=Isolated(ctx)
         try{

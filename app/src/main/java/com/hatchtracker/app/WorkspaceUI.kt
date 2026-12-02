@@ -50,6 +50,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     var newDateText by rememberSaveable{mutableStateOf(LocalDate.now().toString())}
     val newDate=LocalDate.parse(newDateText)
     var editorGeneration by rememberSaveable{mutableIntStateOf(0)}
+    var resumeDraftKey by rememberSaveable{mutableStateOf<String?>(null)}
     var activeCatalog by remember{mutableStateOf<CatalogKind?>(null)}
     var from by rememberSaveable(page){mutableStateOf(LocalDate.now().toString())}
     var to by rememberSaveable(page){mutableStateOf(LocalDate.now().toString())}
@@ -163,12 +164,12 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     }
     if(newRecord||edit!=null){
         val current=edit
-        key(editorGeneration,current?.id) { HatchEditor(value,current,newDate,ar,busy,draftStore,{r,draft,next,attach->
+        key(editorGeneration,current?.id) { HatchEditor(value,current,newDate,ar,busy,draftStore,resumeDraftKey==(current?.id?.let{"edit:"+it}?:"new"),{r,draft,next,attach->
             try{persist(value.save(r)){
-                runCatching{draftStore.clear(draft)}.onFailure{error(tr("تم حفظ السجل؛ تعذر تنظيف المسودة، ولن يتم تكراره.","Record saved; draft cleanup failed. It will not be duplicated."))}
-                editId=null;newRecord=next;newDateText=r.day.toString();editorGeneration++;draftRevision++;if(attach)attachingId=r.id
+                runCatching{draftStore.clear(draft,exact=true)}.onFailure{error(tr("تم حفظ السجل؛ تعذر تنظيف المسودة، ولن يتم تكراره.","Record saved; draft cleanup failed. It will not be duplicated."))}
+                editId=null;newRecord=next;resumeDraftKey=null;newDateText=r.day.toString();editorGeneration++;draftRevision++;if(attach)attachingId=r.id
             }}catch(e:Exception){error(e.localizedMessage?:"Invalid record")}
-        },{editId=null;newRecord=false;draftRevision++;editorGeneration++},error,{item,done->
+        },{editId=null;newRecord=false;resumeDraftKey=null;draftRevision++;editorGeneration++},error,{item,done->
             try{persist(value.save(item)){done(item.id)}}catch(e:Exception){error(e.localizedMessage?:"Invalid item")}
         }) }
         return
@@ -189,7 +190,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
                 if(conflict)Text(tr("تم تغيير السجل الأصلي أو حذفه؛ لن تستبدله المسودة.","Original record changed or was deleted; the draft cannot overwrite it."),color=MaterialTheme.colorScheme.error)
                 if(committed)Text(tr("السجل محفوظ بالفعل؛ يمكن إزالة المسودة بأمان.","The record is already saved; the draft can be removed safely."),style=MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    if(!committed&&!conflict)Button(enabled=!busy,onClick={editorGeneration++;if(draft.editId==null){newDateText=runCatching{LocalDate.parse(draft.day).toString()}.getOrDefault(LocalDate.now().toString());newRecord=true}else editId=draft.editId},modifier=Modifier.weight(1f)){Text(tr("استكمال","Resume"))}
+                    if(!committed&&!conflict)Button(enabled=!busy,onClick={resumeDraftKey=draft.key;editorGeneration++;if(draft.editId==null){newDateText=runCatching{LocalDate.parse(draft.day).toString()}.getOrDefault(LocalDate.now().toString());newRecord=true}else editId=draft.editId},modifier=Modifier.weight(1f)){Text(tr("استكمال","Resume"))}
                     OutlinedButton(enabled=!busy,onClick={discardDraft=draft},modifier=Modifier.weight(1f)){Text(if(committed)tr("إزالة المسودة","Remove draft") else tr("تجاهل المسودة","Discard draft"))}
                 }
             }
@@ -493,7 +494,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     archive?.let{i->AlertDialog(onDismissRequest={archive=null},title={Text(if(i.archived)tr("استعادة العنصر؟","Restore item?") else tr("أرشفة العنصر؟","Archive item?"))},text={Text(i.name+" — "+tr("السجلات السابقة محفوظة.","Existing records are retained."))},confirmButton={TextButton(enabled=!busy,onClick={save(i.copy(archived=!i.archived)){archive=null}}){Text(tr("تأكيد","Confirm"))}},dismissButton={TextButton(onClick={archive=null}){Text(tr("إلغاء","Cancel"))}})}
 }
 @OptIn(ExperimentalFoundationApi::class)
-@Composable private fun HatchEditor(w:Workspace,old:Hatch?,start:LocalDate,ar:Boolean,busy:Boolean,drafts:HatchDraftStore,save:(Hatch,HatchDraft,Boolean,Boolean)->Unit,cancel:()->Unit,error:(String)->Unit,addItem:(CatalogItem,(String)->Unit)->Unit){
+@Composable private fun HatchEditor(w:Workspace,old:Hatch?,start:LocalDate,ar:Boolean,busy:Boolean,drafts:HatchDraftStore,resumeImmediately:Boolean,save:(Hatch,HatchDraft,Boolean,Boolean)->Unit,cancel:()->Unit,error:(String)->Unit,addItem:(CatalogItem,(String)->Unit)->Unit){
     fun tr(a:String,b:String)=if(ar)a else b
     val initial=remember(old?.id,start){HatchDraft.start(w,old,start)}
     val loaded=remember(initial.key){runCatching{drafts.read(initial.key)}}
@@ -504,7 +505,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         return
     }
     var form by remember(initial.key){mutableStateOf(loaded.getOrNull()?:initial)}
-    var offer by remember(initial.key){mutableStateOf(loaded.getOrNull()!=null)}
+    var offer by remember(initial.key){mutableStateOf(loaded.getOrNull()!=null&&!resumeImmediately)}
     var persisted by remember(initial.key){mutableStateOf(loaded.getOrNull()!=null)}
     var draftError by remember{mutableStateOf(false)}
     var discard by remember{mutableStateOf(false)}
@@ -561,7 +562,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     if(draftError)Text(tr("تعذر حفظ المسودة تلقائيًا؛ لا تغلق التطبيق قبل إعادة المحاولة.","Autosave failed; do not close the app before retrying."),color=MaterialTheme.colorScheme.error)
     FormGroup(tr("بيانات العملية","Hatch details")){
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-            DateField(tr("التاريخ","Day"),day,{change(form.copy(day=it))},ar,Modifier.weight(1f))
+            DateField(tr("التاريخ","Day"),day,{change(form.copy(day=it))},ar,Modifier.weight(1f),enabled=!busy)
             Column(Modifier.weight(1f)){Text(tr("رقم العملية التلقائي","Automatic operation no."),style=MaterialTheme.typography.labelSmall);Text("#"+number,style=MaterialTheme.typography.titleMedium);issue("number")}
         }
         issue("day")
@@ -623,13 +624,13 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun DateField(label:String,value:String,change:(String)->Unit,ar:Boolean,modifier:Modifier=Modifier.fillMaxWidth()){
+@Composable private fun DateField(label:String,value:String,change:(String)->Unit,ar:Boolean,modifier:Modifier=Modifier.fillMaxWidth(),enabled:Boolean=true){
     var open by remember{mutableStateOf(false)}
-    OutlinedButton(onClick={open=true},modifier=modifier,shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp)){Column(horizontalAlignment=Alignment.CenterHorizontally){Text(label,style=MaterialTheme.typography.labelSmall);Text(value,style=MaterialTheme.typography.labelMedium,maxLines=1)}}
+    OutlinedButton(enabled=enabled,onClick={open=true},modifier=modifier,shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp)){Column(horizontalAlignment=Alignment.CenterHorizontally){Text(label,style=MaterialTheme.typography.labelSmall);Text(value,style=MaterialTheme.typography.labelMedium,maxLines=1)}}
     if(open){
         val d=runCatching{LocalDate.parse(value)}.getOrDefault(LocalDate.now())
         val state=rememberDatePickerState(initialSelectedDateMillis=d.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli())
-        DatePickerDialog(onDismissRequest={open=false},confirmButton={TextButton(enabled=state.selectedDateMillis!=null,onClick={
+        DatePickerDialog(onDismissRequest={open=false},confirmButton={TextButton(enabled=enabled&&state.selectedDateMillis!=null,onClick={
             state.selectedDateMillis?.let{change(java.time.Instant.ofEpochMilli(it).atOffset(java.time.ZoneOffset.UTC).toLocalDate().toString())};open=false
         }){Text(if(ar)"تأكيد" else "Confirm")}},dismissButton={TextButton(onClick={open=false}){Text(if(ar)"إلغاء" else "Cancel")}}){DatePicker(state=state)}
     }
