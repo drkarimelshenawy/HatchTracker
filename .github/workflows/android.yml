@@ -1,0 +1,72 @@
+name: Android foundation QA
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  workflow_dispatch:
+concurrency:
+  group: hatchtracker-foundation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build, unit test and lint
+        run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Independently validate generated Excel samples
+        run: |
+          python -m pip install --disable-pip-version-check openpyxl==3.1.5 pillow==11.3.0
+          python scripts/verify-xlsx-samples.py
+      - name: Verify QA APK identity, signature and digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          TOOLS="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -n "$TOOLS"
+          "$TOOLS" verify --verbose --print-certs "$APK" > app/build/outputs/apk/debug/signer.txt
+          "$(dirname "$TOOLS")/aapt" dump badging "$APK" > app/build/outputs/apk/debug/badging.txt
+          grep -q "^package: name='com.hatchtracker.app'" app/build/outputs/apk/debug/badging.txt
+          (cd app/build/outputs/apk/debug && sha256sum app-debug.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+          printf '%s\n' 'QA/debug certificate only; not an approved production signer.' > app/build/outputs/apk/debug/QA-NOTICE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HatchTracker-foundation-debug
+          path: app/build/outputs/apk/debug/
+          if-no-files-found: error
+      - name: Prepare source and test delivery kit
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p delivery
+          git archive --format=zip --prefix=HatchTracker/ HEAD > delivery/HatchTracker-source.zip
+          cp -r app/build/qa-samples delivery/
+          cp app/build/outputs/apk/debug/{app-debug.apk,SHA256SUMS,signer.txt,badging.txt,QA-NOTICE.txt} delivery/
+          cp docs/DEVICE-ACCEPTANCE.md delivery/
+          git rev-parse HEAD > delivery/COMMIT.txt
+          (cd delivery && sha256sum HatchTracker-source.zip app-debug.apk > DELIVERY-SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HatchTracker-QA-delivery
+          path: delivery/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: QA-reports
+          path: |
+            app/build/reports/
+            app/build/test-results/

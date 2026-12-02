@@ -1,0 +1,248 @@
+package com.hatchtracker.app
+
+import android.accounts.Account
+import android.content.Context
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import com.google.android.gms.tasks.Tasks
+import org.json.JSONObject
+import org.json.JSONArray
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.TimeUnit
+
+internal class DriveConsentRequired:IOException("Drive permission required")
+internal class SmartStorageConflict:IOException("Conflicting changes; copies retained")
+internal object DriveAuthorization {
+    const val SCOPE="https://www.googleapis.com/auth/drive.file"
+    fun request(c:Context,a:GoogleAccountSession.Account):AuthorizationResult{
+        check(GoogleAccountSession.current(c)?.uid==a.uid)
+        return Tasks.await(Identity.getAuthorizationClient(c).authorize(AuthorizationRequest.builder()
+            .setAccount(Account(a.email,"com.google")).setRequestedScopes(listOf(Scope(SCOPE))).build()),30,TimeUnit.SECONDS)
+    }
+    fun token(c:Context,a:GoogleAccountSession.Account):String{
+        val result=request(c,a)
+        if(result.hasResolution())throw DriveConsentRequired()
+        check(result.grantedScopes.contains(SCOPE))
+        return result.accessToken?.takeIf{it.isNotBlank()}?:throw DriveConsentRequired()
+    }
+}
+
+/** Only app-authorized files. Immutable uploads, server checksum verification, no blind overwrite.
+ * Account is rechecked before network operations; no OAuth token is persisted. */
+internal class DriveSmartStorage(private val c:Context,private val account:GoogleAccountSession.Account,private val token:String){
+    companion object{
+        private const val API="https://www.googleapis.com/drive/v3"
+        private const val UPLOAD="https://www.googleapis.com/upload/drive/v3"
+        private const val FOLDER="application/vnd.google-apps.folder"
+        private const val FIELDS="id,name,mimeType,parents,appProperties,modifiedTime,size,md5Checksum,trashed"
+        fun open(c:Context):DriveSmartStorage{
+            val account=GoogleAccountSession.current(c)?:throw DriveConsentRequired()
+            return DriveSmartStorage(c,account,DriveAuthorization.token(c,account)).also{it.verifyAccount()}
+        }
+    }
+    private fun active(){check(GoogleAccountSession.current(c)?.uid==account.uid){"Google account changed"}}
+    private fun encode(s:String)=URLEncoder.encode(s,"UTF-8")
+    private fun q(s:String)="'"+s.replace("\\","\\\\").replace("'","\\'")+"'"
+    private fun connect(url:String,method:String):HttpURLConnection{
+        active()
+        val parsed=URL(url)
+        require(parsed.protocol=="https"&&parsed.host in setOf("www.googleapis.com","content.googleapis.com"))
+        return (parsed.openConnection() as HttpURLConnection).apply{
+            requestMethod=method;instanceFollowRedirects=false;connectTimeout=25000;readTimeout=60000
+            setRequestProperty("Authorization","Bearer "+token)
+            setRequestProperty("Accept","application/json")
+        }
+    }
+    private fun response(h:HttpURLConnection):JSONObject{
+        val code=h.responseCode
+        if(code==401||code==403)throw DriveConsentRequired()
+        if(code !in 200..299)throw IOException("Drive request failed: "+code)
+        val body=h.inputStream.bufferedReader(Charsets.UTF_8).use{it.readText()}
+        return JSONObject(body)
+    }
+    private fun json(url:String,body:JSONObject?=null):JSONObject{
+        val h=connect(url,if(body==null)"GET" else "POST")
+        try{
+            if(body!=null){val bytes=body.toString().toByteArray(Charsets.UTF_8);h.doOutput=true;h.setRequestProperty("Content-Type","application/json; charset=UTF-8");h.setFixedLengthStreamingMode(bytes.size);h.outputStream.use{it.write(bytes)}}
+            return response(h)
+        }finally{h.disconnect()}
+    }
+    private fun verifyAccount(){
+        val user=json(API+"/about?fields="+encode("user(emailAddress)")).getJSONObject("user")
+        check(user.optString("emailAddress").equals(account.email,true)){"Drive account mismatch"}
+    }
+    private fun list(query:String):List<JSONObject>{
+        val out=mutableListOf<JSONObject>();var page:String?=null;var count=0
+        do{
+            check(++count<=100){"Drive listing too large"}
+            val v=json(API+"/files?spaces=drive&pageSize=100&q="+encode("trashed = false and ("+query+")")+"&fields="+encode("nextPageToken,incompleteSearch,files("+FIELDS+")")+(page?.let{"&pageToken="+encode(it)}?:""))
+            check(!v.optBoolean("incompleteSearch")){"Incomplete Drive listing"}
+            val a=v.optJSONArray("files")?:JSONArray()
+            for(i in 0 until a.length())out.add(a.getJSONObject(i))
+            page=v.optString("nextPageToken").ifBlank{null}
+        }while(page!=null)
+        return out
+    }
+    private fun get(id:String)=json(API+"/files/"+encode(id)+"?fields="+encode(FIELDS))
+    private fun prop(f:JSONObject,key:String)=f.optJSONObject("appProperties")?.optString(key).orEmpty()
+    private fun childFolders(parent:String,name:String)=list(q(parent)+" in parents and name = "+q(name)+" and mimeType = "+q(FOLDER))
+    private fun createFolder(parent:String,name:String,marker:String,star:Boolean=false):JSONObject{
+        val body=JSONObject().put("name",name).put("mimeType",FOLDER).put("parents",JSONArray().put(parent))
+            .put("appProperties",JSONObject().put("htFolder",marker))
+        if(star)body.put("starred",true).put("folderColorRgb","#16a765").put("description","HatchTracker work files and backups. Keep this folder to restore your data.")
+        return json(API+"/files?fields="+encode(FIELDS),body)
+    }
+    private fun one(items:List<JSONObject>):JSONObject?{
+        if(items.size>1)throw SmartStorageConflict()
+        return items.firstOrNull()
+    }
+    data class Root(val id:String,val path:String)
+    private fun roots():List<Root>{
+        val myRoot="root"
+        val direct=one(childFolders(myRoot,"HatchTracker"))
+        val docs=childFolders(myRoot,"Documents")
+        val fallback=one(docs.flatMap{childFolders(it.getString("id"),"HatchTracker")})
+        val marked=list("mimeType = "+q(FOLDER)+" and appProperties has { key='htFolder' and value='root' }")
+        val candidates=(listOfNotNull(direct,fallback)+marked).distinctBy{it.getString("id")}
+        return candidates.map{known->
+            val id=known.getString("id")
+            val path=when(id){direct?.optString("id")->"My Drive/HatchTracker";fallback?.optString("id")->"My Drive/Documents/HatchTracker";else->"Google Drive/"+known.optString("name","HatchTracker")}
+            Root(id,path)
+        }
+    }
+    private fun root(create:Boolean):Root?{
+        val known=roots().firstOrNull()
+        if(known!=null||!create)return known
+        val made=createFolder("root","HatchTracker","root",true)
+        return Root(made.getString("id"),"My Drive/HatchTracker")
+    }
+    private fun sub(root:Root,name:String,create:Boolean):String?{
+        val existing=one(childFolders(root.id,name))
+        return existing?.getString("id")?:if(create)createFolder(root.id,name,name.lowercase(java.util.Locale.ROOT)).getString("id") else null
+    }
+    fun location():String?=root(false)?.path
+    fun folderLink():String?=root(false)?.let{"https://drive.google.com/drive/folders/"+encode(it.id)}
+    fun ensureLayout():Root{
+        val root=root(true)?:error("Drive folder unavailable")
+        listOf("Data","Attachments","Backups","Exports").forEach{sub(root,it,true)}
+        return root
+    }
+    private fun archiveEntries(parent:String,kind:String,path:String):List<SmartBackupEntry>{
+        val all=list(q(parent)+" in parents and appProperties has { key='htKind' and value="+q(kind)+" }")
+        return all.map{f->
+            val name=f.getString("name")
+            require(name.endsWith(".htb"))
+            SmartBackupEntry(f.getString("id"),name,runCatching{Instant.parse(f.getString("modifiedTime")).toEpochMilli()}.getOrDefault(0),path,true,
+                prop(f,"htRev").ifBlank{null},prop(f,"htHash").ifBlank{null},account.uid)
+        }.sortedByDescending{it.modified}
+    }
+    fun backups():List<SmartBackupEntry>{
+        return roots().flatMap{root->sub(root,"Backups",false)?.let{archiveEntries(it,"backup",root.path+"/Backups")}.orEmpty()}.distinctBy{it.id}
+    }
+    data class Revision(val entry:SmartBackupEntry,val parents:List<String>)
+    fun revisions():List<Revision>{
+        return roots().flatMap{root->
+        val data=sub(root,"Data",false)?:return@flatMap emptyList()
+        archiveEntries(data,"sync",root.path+"/Data").map{entry->
+            val meta=get(entry.id)
+            require(entry.revision?.matches(Regex("[a-f0-9-]{36}"))==true&&entry.hash?.matches(Regex("[a-f0-9]{64}"))==true)
+            Revision(entry,(listOf(prop(meta,"htParent"))+(2..16).map{prop(meta,"htParent"+it)}).filter{it.isNotBlank()})
+        }}.distinctBy{it.entry.id}
+    }
+    private fun md5(file:File):String=file.inputStream().use{i->
+        val digest=MessageDigest.getInstance("MD5");val buf=ByteArray(32768)
+        while(true){val n=i.read(buf);if(n<0)break;digest.update(buf,0,n)}
+        digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
+    }
+    private fun checkUploaded(id:String,file:File):JSONObject{
+        val f=get(id)
+        check(!f.optBoolean("trashed")&&f.optString("size").toLongOrNull()==file.length()&&f.optString("md5Checksum")==md5(file)){"Drive checksum mismatch"}
+        return f
+    }
+    private fun upload(parent:String,name:String,properties:JSONObject,file:File,mime:String="application/octet-stream"):JSONObject{
+        // Caller serializes writes. A matching immutable file is checked before any create.
+        val existing=one(list(q(parent)+" in parents and name = "+q(name)))
+        if(existing!=null){return checkUploaded(existing.getString("id"),file)}
+        val meta=JSONObject().put("name",name).put("parents",JSONArray().put(parent)).put("mimeType",mime).put("appProperties",properties)
+        val init=connect(UPLOAD+"/files?uploadType=resumable&fields="+encode(FIELDS),"POST")
+        val session:String
+        try{
+            val bytes=meta.toString().toByteArray(Charsets.UTF_8)
+            init.doOutput=true;init.setRequestProperty("Content-Type","application/json; charset=UTF-8")
+            init.setRequestProperty("X-Upload-Content-Type",mime);init.setRequestProperty("X-Upload-Content-Length",file.length().toString())
+            init.setFixedLengthStreamingMode(bytes.size);init.outputStream.use{it.write(bytes)}
+            val code=init.responseCode
+            if(code==401||code==403)throw DriveConsentRequired()
+            check(code in 200..299){"Drive upload initialization failed"}
+            session=init.getHeaderField("Location")?:throw IOException("Drive upload session missing")
+        }finally{init.disconnect()}
+        val put=connect(session,"PUT")
+        val result:JSONObject
+        try{
+            put.doOutput=true;put.setRequestProperty("Content-Type",mime);put.setFixedLengthStreamingMode(file.length())
+            put.outputStream.use{o->file.inputStream().use{it.copyTo(o)}}
+            result=response(put)
+        }finally{put.disconnect()}
+        return checkUploaded(result.getString("id"),file)
+    }
+    fun inspect(entry:SmartBackupEntry,password:String?):BackupArchive.Preview{
+        check(entry.cloud&&entry.ownerUid==account.uid)
+        val meta=get(entry.id)
+        check(!meta.optBoolean("trashed")&&meta.optString("size").toLongOrNull()?.let{it in 1..(610L*1024*1024)}==true)
+        val tmp=File.createTempFile("ht-drive-", ".htb",c.cacheDir)
+        val h=connect(API+"/files/"+encode(entry.id)+"?alt=media","GET")
+        try{
+            val code=h.responseCode
+            if(code==401||code==403)throw DriveConsentRequired()
+            check(code in 200..299)
+            h.inputStream.use{i->tmp.outputStream().use{o->SmartArchives.copyLimited(i,o)}}
+            check(tmp.length()==meta.getString("size").toLong()&&md5(tmp)==meta.getString("md5Checksum"))
+            val preview=SmartArchives.inspect(c,tmp,password)
+            try{entry.hash?.let{check(SmartArchives.hash(preview.workspace)==it)};active();return preview}
+            catch(e:Exception){preview.close();throw e}
+        }finally{h.disconnect();tmp.delete()}
+    }
+    fun backup(w:Workspace,password:String,daily:Boolean):SmartBackupEntry{
+        val root=ensureLayout()
+        val parent=sub(root,"Backups",true)!!
+        val hash=SmartArchives.hash(w)
+        val stamp=LocalDateTime.now().format(DateTimeFormatter.ofPattern(if(daily)"yyyyMMdd" else "yyyyMMdd-HHmmss"))
+        val name="HatchTracker-Backup-"+stamp+"-"+hash.take(16)+".htb"
+        val existing=one(list(q(parent)+" in parents and name = "+q(name)))
+        if(existing!=null){
+            val entry=SmartBackupEntry(existing.getString("id"),name,System.currentTimeMillis(),root.path+"/Backups",true,hash=hash,ownerUid=account.uid)
+            val check=inspect(entry,password);check.close();return entry
+        }
+        val file=SmartArchives.create(c,w,password)
+        try{
+            val f=upload(parent,name,JSONObject().put("htKind","backup").put("htHash",hash),file)
+            return SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Backups",true,hash=hash,ownerUid=account.uid)
+        }finally{file.delete()}
+    }
+    fun publish(w:Workspace,password:String,parentRevision:String?):Revision=publish(w,password,listOfNotNull(parentRevision))
+    fun publish(w:Workspace,password:String,parents:List<String>):Revision{
+        require(parents.size<=16&&parents.distinct().size==parents.size)
+        val root=ensureLayout()
+        val data=sub(root,"Data",true)!!
+        val hash=SmartArchives.hash(w)
+        val revision=java.util.UUID.randomUUID().toString()
+        val name="HatchTracker-Sync-"+revision+".htb"
+        val meta=JSONObject().put("htKind","sync").put("htRev",revision).put("htHash",hash).put("htParent",parents.firstOrNull().orEmpty())
+        parents.drop(1).forEachIndexed{i,parent->meta.put("htParent"+(i+2),parent)}
+        val file=SmartArchives.create(c,w,password)
+        try{
+            val f=upload(data,name,meta,file)
+            return Revision(SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Data",true,revision,hash,account.uid),parents)
+        }finally{file.delete()}
+    }
+}
