@@ -12,6 +12,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -138,19 +141,42 @@ internal fun hatchTypography():Typography{
     }
 }
 
+/** Brand remains physically left, independent of the surrounding Arabic RTL layout.
+ * The profile stays on the same line where space allows; the theme control keeps its touch target. */
 @Composable internal fun CompactHatchHeader(p:Preferences,engineer:String,toggle:()->Unit){
-    val context=LocalContext.current
     val dark=MaterialTheme.colorScheme.background.luminance()<0.25f
-    val asset=remember(dark){context.resources.getIdentifier("hatch_icon_"+if(dark)"dark" else "light","drawable",context.packageName)}
-    Surface(color=MaterialTheme.colorScheme.surface){
-        Row(Modifier.fillMaxWidth().heightIn(min=52.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-            if(asset!=0)Image(painterResource(asset),null,Modifier.size(30.dp))
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr){
-                Row{Text("Hatch",fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleSmall);Text("Tracker",fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.primary)}
+    val asset=if(dark)R.drawable.hatch_icon_dark else R.drawable.hatch_icon_light
+    val brandColor=MaterialTheme.colorScheme.primary
+    val wordmark=remember(brandColor){
+        androidx.compose.ui.text.buildAnnotatedString {
+            append("Hatch")
+            pushStyle(androidx.compose.ui.text.SpanStyle(color=brandColor))
+            append("Tracker")
+            pop()
+        }
+    }
+    val themeLabel=if(dark){if(p.arabic)"التبديل إلى الوضع الفاتح" else "Switch to light mode"}else{if(p.arabic)"التبديل إلى الوضع الداكن" else "Switch to dark mode"}
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr){
+        Surface(modifier=Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.surface){
+            BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=58.dp).padding(horizontal=12.dp)){
+                val scale=androidx.compose.ui.platform.LocalDensity.current.fontScale
+                // Keep the English wordmark and the theme button visible on narrow or large-text screens.
+                val profileWidth=(maxWidth- (112.dp + (160f*scale).dp)).coerceIn(0.dp,112.dp)
+                Row(Modifier.fillMaxWidth().align(Alignment.CenterStart),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                        Image(painterResource(asset),null,Modifier.size(40.dp))
+                        Text(wordmark,modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleLarge.copy(fontSize=22.sp,fontWeight=FontWeight.Bold),maxLines=1,softWrap=false,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                    if(engineer.isNotBlank()&&profileWidth>=56.dp){
+                        CompositionLocalProvider(LocalLayoutDirection provides if(p.arabic)LayoutDirection.Rtl else LayoutDirection.Ltr){
+                            Text((if(p.arabic)"م/ " else "Eng. ")+engineer,modifier=Modifier.widthIn(max=profileWidth),maxLines=1,softWrap=false,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    IconButton(onClick=toggle,modifier=Modifier.size(48.dp).semantics{contentDescription=themeLabel}){
+                        Text(if(dark)"☀" else "☾",fontSize=24.sp,color=if(dark)Color(0xFFEBC66B) else Color(0xFF9D7421),modifier=Modifier.clearAndSetSemantics{})
+                    }
+                }
             }
-            Spacer(Modifier.weight(1f))
-            if(engineer.isNotBlank())Text((if(p.arabic)"م/ " else "Eng. ")+engineer,Modifier.weight(2f,fill=false),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
-            IconButton(onClick=toggle,modifier=Modifier.size(40.dp)){Text(if(dark)"☀" else "☾",fontSize=24.sp,modifier=Modifier)}
         }
     }
     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)

@@ -1,0 +1,2 @@
+# HatchTracker 1.1.3 / 5 — Header polish
+Base: 77099068d022695c8385433155ca4aed04bb761d (1.1.2 / 4). Existing official light/dark HT artwork at 40 dp; English wordmark at 22 sp; physical LTR header even in Arabic; theme toggle at right with 48 dp touch target and localized accessibility label. Minimum header height 58 dp. Preserve inline profile where width allows; omit it in the header on constrained screens without affecting saved profile. All storage, AppCore, and data code unchanged. Build/sign and physical device visual acceptance required; no forced distribution.
