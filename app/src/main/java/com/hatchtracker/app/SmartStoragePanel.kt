@@ -36,7 +36,9 @@ import java.time.format.DateTimeFormatter
     var driveReady by remember{mutableStateOf(false)}
     var driveReadable by remember{mutableStateOf(false)}
     var legacyLink by remember{mutableStateOf(SmartStorageCoordinator.legacyActive(c))}
-    var advanced by remember{mutableStateOf(false)}
+    var localRestoreChooser by remember{mutableStateOf(false)}
+    var migrationNext by remember{mutableStateOf<(() -> Unit)?>(null)}
+    var pendingDriveUid by remember{mutableStateOf<String?>(null)}
     var migrateConfirm by remember{mutableStateOf(false)}
     var keyAction by remember{mutableStateOf<(() -> Unit)?>(null)}
     var afterLocalGrant by remember{mutableStateOf<(() -> Unit)?>(null)}
@@ -57,8 +59,6 @@ import java.time.format.DateTimeFormatter
     var autoLocal by remember{mutableStateOf(SmartStoragePrefs.localAuto(c))}
     var autoDrive by remember{mutableStateOf(SmartStoragePrefs.driveAuto(c))}
     var autoSync by remember{mutableStateOf(SmartStoragePrefs.sync(c))}
-    var interval by remember{mutableIntStateOf(SmartStoragePrefs.interval(c))}
-    var intervalMenu by remember{mutableStateOf(false)}
     var localTime by remember{mutableLongStateOf(SmartStoragePrefs.localTime(c))}
     var driveTime by remember{mutableLongStateOf(SmartStoragePrefs.driveTime(c))}
     var syncTime by remember{mutableLongStateOf(SmartStoragePrefs.syncTime(c))}
@@ -81,18 +81,19 @@ import java.time.format.DateTimeFormatter
         else->tr("تعذر إكمال طلب Google Drive. حاول مجددًا.","Google Drive request could not be completed. Retry.")
     }
     fun failure(e:Exception)=when(e){
-        is DriveServiceFailure->serviceMessage(e.kind)
+        is DriveServiceFailure->serviceMessage(e.kind)+"\n"+e.diagnostic()
+        is DriveAuthorizationFailure->tr("تعذر منح إذن Google Drive.","Google Drive authorization failed.")+"\n"+e.diagnostic()
         is DriveAccountMismatch->tr("حساب Drive مختلف عن حساب Google داخل التطبيق. استخدم الحساب نفسه.","Drive account differs from the signed-in Google account. Use the same account.")
-        is LegacyStorageLink->tr("يوجد ربط قديم. انقله إلى النظام الجديد أولًا من إعدادات التخزين.","Migrate the previous storage link first.")
+        is LegacyStorageLink->tr("يلزم حفظ نسخة من بياناتك قبل تغيير الربط السابق.","Save a copy of your data before changing the previous link.")
         is javax.crypto.AEADBadTagException->tr("كلمة الاستعادة غير صحيحة أو النسخة تالفة. لم تُغيّر بياناتك.","Incorrect recovery password or damaged backup. Your data was not changed.")
         is java.net.UnknownHostException,is java.net.SocketTimeoutException->serviceMessage(DriveFailureKind.NETWORK)
         is SecurityException->tr("صلاحية المجلد غير متاحة. امنح الوصول مرة أخرى.","Folder access is unavailable. Grant access again.")
-        is com.google.android.gms.common.api.ApiException->if(e.statusCode==10)serviceMessage(DriveFailureKind.CONFIGURATION) else tr("لم تكتمل موافقة Google. أعد المحاولة أو تحقق من حسابك.","Google authorization was not completed. Retry or check your account.")
+        is com.google.android.gms.common.api.ApiException->tr("تعذر منح إذن Google Drive.","Google Drive authorization failed.")+"\nGOOGLE-AUTH / "+e.statusCode
         is DriveConsentRequired->tr("اربط Google Drive أو جدّد صلاحية الوصول.","Connect Google Drive or renew access.")
         is SmartStorageConflict->tr("توجد نسخ أو تغييرات متعارضة. بياناتك محفوظة؛ لم يتم استبدالها.","Conflicting versions or edits. Your data was retained; nothing was overwritten.")
         else->tr("تعذرت العملية. تحقق من الاتصال والصلاحيات وكلمة الاستعادة ثم حاول مجددًا.","Could not complete. Check connection, permissions and recovery password, then retry.")
     }
-    fun refresh(connect:Boolean=false){
+    fun refresh(connect:Boolean=false,grantToken:String?=null,grantUid:String?=null){
         if(busy)return
         busy=true
         scope.launch{
@@ -101,24 +102,27 @@ import java.time.format.DateTimeFormatter
                 account=GoogleAccountSession.current(c)
                 localAllowed=local.authorized();localWrite=local.writeAuthorized();legacyLink=SmartStorageCoordinator.legacyActive(c)
                 try{
-                    val found=withContext(Dispatchers.IO){local.list() to local.location()}
+                    val found=withContext(Dispatchers.IO){
+                        val path=if(setup&&local.writeAuthorized())local.prepare() else local.location()
+                        local.list() to path
+                    }
                     localEntries=found.first;localPath=found.second.orEmpty();localState=if(!localAllowed&&localEntries.isEmpty())"permission" else if(localEntries.isEmpty())"none" else "found"
                 }catch(e:CancellationException){throw e}catch(_:Exception){localState="error";localEntries=emptyList();localPath=""}
                 driveReady=false;driveReadable=false;driveEntries=emptyList();drivePath="";driveFailure=""
                 if(account==null){driveState="account"}else if(SmartStoragePrefs.discoveryAllowed(c)){
                     try{
                         val a=requireNotNull(account)
-                        val found=withContext(Dispatchers.IO){
-                            val drive=DriveSmartStorage.open(c)
+                        val found=withContext(Dispatchers.IO){SmartStorageCoordinator.withStorageLock{
+                            val drive=if(grantToken!=null){check(grantUid==a.uid);DriveSmartStorage.openAuthorized(c,a,grantToken)}else DriveSmartStorage.open(c)
                             val revisions=drive.revisions()
                             val entries=(drive.backups()+revisions.map{it.entry}).sortedByDescending{it.modified}
                             val location=drive.location()
-                            val verified=runCatching{drive.verifyLayout(connect||(mode!="discover"&&SmartStoragePrefs.driveLinked(c)))}
+                            val verified=runCatching{drive.verifyLayout(connect)}
                             DriveDiscovery(entries,location,runCatching{WorkspaceMerge.head(revisions)}.isFailure,verified)
-                        }
+                        }}
                         check(GoogleAccountSession.current(c)?.uid==a.uid)
                         // A readable account may restore even before a writable folder is ready.
-                        SmartStoragePrefs.link(c,a.uid)
+                        if(found.verified.getOrNull()!=null)SmartStoragePrefs.link(c,a.uid)
                         driveReadable=true;driveEntries=found.entries;drivePath=found.verified.getOrNull()?.path?:found.path.orEmpty()
                         driveReady=found.verified.getOrNull()!=null
                         driveState=if(found.conflict)"conflict" else if(driveReady)"ready" else if(found.verified.isFailure)"error" else "setup"
@@ -150,14 +154,22 @@ import java.time.format.DateTimeFormatter
                 catch(e:CancellationException){throw e}catch(e:Exception){busy=false;message=failure(e);refresh()}}
         }catch(_:Exception){message=tr("اختر مجلد HatchTracker أو مجلد Documents في الذاكرة الداخلية.","Choose HatchTracker or Documents in internal storage.")}
     }
-    fun withLocal(action:()->Unit){if(localWrite&&localPath.isNotBlank())action() else{afterLocalGrant=action;localPicker.launch(LocalSmartStorage.initialUri())}}
+    fun withLocal(action:()->Unit){
+        if(localWrite&&localPath.isNotBlank()){action();return}
+        if(local.writeAuthorized()){
+            busy=true;scope.launch{try{localPath=withContext(Dispatchers.IO){local.prepare()};localAllowed=true;localWrite=true;busy=false;action()}
+                catch(e:CancellationException){throw e}catch(_:Exception){busy=false;afterLocalGrant=action;localPicker.launch(LocalSmartStorage.initialUri())}}
+        }else{afterLocalGrant=action;localPicker.launch(LocalSmartStorage.initialUri())}
+    }
     val authorize=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()){result->
         busy=false
+        val uid=pendingDriveUid;pendingDriveUid=null
         if(result.resultCode==Activity.RESULT_OK)try{
             val grant=com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(c).getAuthorizationResultFromIntent(result.data)
-            check(grant.grantedScopes.contains(DriveAuthorization.SCOPE))
-            SmartStoragePrefs.allowDiscovery(c);refresh(true)
-        }catch(_:Exception){message=tr("لم تكتمل صلاحية Google Drive.","Google Drive permission was not completed.")}
+            check(uid!=null&&GoogleAccountSession.current(c)?.uid==uid)
+            val token=DriveAuthorization.grantedToken(grant)
+            SmartStoragePrefs.allowDiscovery(c);refresh(true,token,uid)
+        }catch(e:Exception){message=failure(e)}
         else message=tr("يمكنك ربط Drive لاحقًا.","You can connect Drive later.")
     }
     fun connectDrive(){
@@ -167,13 +179,14 @@ import java.time.format.DateTimeFormatter
         scope.launch{var awaiting=false;try{
             val a=requireNotNull(account)
             val grant=withContext(Dispatchers.IO){DriveAuthorization.request(c,a)}
-            if(grant.hasResolution()){authorize.launch(IntentSenderRequest.Builder(requireNotNull(grant.pendingIntent).intentSender).build());awaiting=true}
-            else{check(grant.grantedScopes.contains(DriveAuthorization.SCOPE));SmartStoragePrefs.allowDiscovery(c)}
+            if(grant.hasResolution()){pendingDriveUid=a.uid;authorize.launch(IntentSenderRequest.Builder(requireNotNull(grant.pendingIntent).intentSender).build());awaiting=true}
+            else{val token=DriveAuthorization.grantedToken(grant);SmartStoragePrefs.allowDiscovery(c);busy=false;awaiting=true;refresh(true,token,a.uid)}
         }catch(e:CancellationException){throw e}catch(e:Exception){message=failure(e)}
-        finally{if(!awaiting){busy=false;refresh(message.isBlank())}}}
+        finally{if(!awaiting){pendingDriveUid=null;busy=false}}}
     }
-    fun choose(entries:List<SmartBackupEntry>){
-        if(entries.isEmpty()){message=tr("لم يتم العثور على نسخ محفوظة في المسارات المتاحة.","No saved copies found in accessible folders.");return}
+    fun choose(entries:List<SmartBackupEntry>,localSource:Boolean=false){
+        localRestoreChooser=localSource
+        if(entries.isEmpty()&&!localSource){message=tr("لا توجد نسخ Drive متاحة.","No Drive copies available.");return}
         chooser=entries
     }
     fun inspect(entry:SmartBackupEntry,originalPassword:String?=null){
@@ -186,6 +199,26 @@ import java.time.format.DateTimeFormatter
             existingRecords=current.records.size;existingWorkspace=!current.pristine();selected=entry;preview=result
         }catch(e:CancellationException){throw e}catch(e:Exception){message=failure(e);if(e is javax.crypto.AEADBadTagException){restoreKeyEntry=entry;password=""}}finally{busy=false}}
     }
+    val importBackup=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)try{
+            val name=c.contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}?:error("Missing file name")
+            check(name.endsWith(".htb",true)||name.endsWith(".zip",true))
+            inspect(SmartBackupEntry(uri.toString(),name.lowercase(java.util.Locale.ROOT),0,tr("ملف مختار","Selected file"),false))
+        }catch(e:Exception){message=failure(e)}
+    }
+    fun restoreLocal(){
+        if(!local.authorized()){localRestoreChooser=true;chooser=localEntries;return}
+        busy=true;scope.launch{try{localEntries=withContext(Dispatchers.IO){local.list()};choose(localEntries,true)}
+            catch(e:CancellationException){throw e}catch(e:Exception){choose(emptyList(),true)}finally{busy=false}}
+    }
+    fun afterMigration(action:()->Unit){
+        if(!legacyLink)action() else withLocal{withKey{migrationNext=action;migrateConfirm=true}}
+    }
+    fun syncNow(){withKey{afterMigration{
+        busy=true;message=""
+        scope.launch{try{val changed=withContext(Dispatchers.IO){SmartStorageCoordinator.sync(c)};message=if(changed)tr("تمت المزامنة والتحقق منها.","Synchronization verified.") else tr("لا توجد بيانات تحتاج مزامنة بعد.","No work data to synchronize yet.")}
+            catch(e:CancellationException){throw e}catch(e:Exception){message=failure(e);if(e is SmartStorageConflict)SmartStoragePrefs.syncStatus(c,"conflict")}finally{busy=false;refresh()}}
+    }}}
     LaunchedEffect(Unit){refresh()}
     LaunchedEffect(Unit){while(true){
         delay(2500)
@@ -198,92 +231,54 @@ import java.time.format.DateTimeFormatter
     }
     @Composable fun small(value:String){Text(value,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
     FormGroup(tr("ذاكرة الهاتف","On this device")){
-        val localReady=localPath.isNotBlank()&&localWrite
-        Text(if(localReady)tr("مجلد النسخ متاح","Backup folder available") else if(localWrite)tr("مجلد النسخ لم يُجهّز بعد","Backup folder not prepared") else tr("يحتاج إذن الوصول","Folder access required"),color=if(localReady)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-        if(localPath.isNotBlank())small(localPath)
-        else small(tr("سيُستخدم HatchTracker أو Documents/HatchTracker بعد السماح بالوصول.","HatchTracker or Documents/HatchTracker will be used after access is granted."))
-        if(discovery)small(when(localState){"found"->tr("النسخ المتاحة: ","Available copies: ")+localEntries.size;"none"->tr("لا توجد نسخ في المسارات التي أمكن فحصها","No copies in accessible paths");"permission"->tr("امنح إذن المجلد للبحث عن النسخ","Allow folder access to find backups");"error"->tr("لم يكتمل البحث المحلي","Local search incomplete");else->tr("جارٍ البحث","Searching")})
-        if(!localReady)OutlinedButton(enabled=!busy,onClick={if(localWrite)runAction(tr("تم تجهيز المجلد.","Folder prepared.")){local.prepare()} else localPicker.launch(LocalSmartStorage.initialUri())},modifier=Modifier.fillMaxWidth()){Text(if(localWrite)tr("تجهيز مجلد النسخ","Prepare backup folder") else tr("السماح بالوصول للمجلد","Allow folder access"))}
-        if(setup){
-            DetailLine(tr("آخر نسخة احتياطية","Last backup"),date(localTime))
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Button(enabled=!busy,onClick={withLocal{withKey{runAction(tr("تم حفظ نسخة محلية والتحقق منها.","Local backup saved and verified.")){SmartStorageCoordinator.backup(c,false)}}}},modifier=Modifier.weight(1f)){Text(tr("نسخ الآن","Back up now"))}
-                if(discovery)OutlinedButton(enabled=!busy,onClick={if(!localAllowed)localPicker.launch(LocalSmartStorage.initialUri()) else choose(localEntries)},modifier=Modifier.weight(1f)){Text(tr("استعادة","Restore"))}
-            }
-            HorizontalDivider()
-            switchRow(tr("نسخ احتياطي يومي","Daily backup"),autoLocal){v->if(v)withLocal{withKey{runAction(tr("تم تفعيل النسخ اليومي.","Daily backup enabled.")){SmartStoragePrefs.enableLocal(c,true)}}} else runAction(tr("تم إيقاف النسخ اليومي.","Daily backup disabled.")){SmartStoragePrefs.enableLocal(c,false)}}
-        }else if(discovery)OutlinedButton(enabled=!busy,onClick={if(!localAllowed)localPicker.launch(LocalSmartStorage.initialUri()) else choose(localEntries)},modifier=Modifier.fillMaxWidth()){Text(tr("استعادة نسخة محلية","Restore local copy"))}
-        if(localBackupState=="pending"&&autoLocal)small(tr("النسخ التلقائي في الانتظار. راجع المجلد وكلمة الاستعادة.","Automatic backup pending. Check the folder and recovery password."))
+        val ready=localPath.isNotBlank()&&localWrite
+        small(if(ready)tr("جاهز للحفظ","Ready to back up") else tr("سيطلب التطبيق إذن المجلد عند الحفظ.","Folder access will be requested when needed."))
+        if(ready)small(localPath)
+        if(setup)DetailLine(tr("آخر نسخة","Last backup"),date(localTime))
+        if(discovery&&localAllowed)small(if(localState=="error")tr("لم يكتمل البحث","Search incomplete") else tr("النسخ المتاحة: ","Available copies: ")+localEntries.size)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            if(setup)Button(enabled=!busy,onClick={withLocal{withKey{runAction(tr("تم حفظ النسخة المحلية والتحقق منها.","Local backup saved and verified.")){SmartStorageCoordinator.backup(c,false)}}}},modifier=Modifier.weight(1f)){Text(tr("نسخ الآن","Back up now"))}
+            OutlinedButton(enabled=!busy,onClick={restoreLocal()},modifier=Modifier.weight(1f)){Text(tr("استعادة","Restore"))}
+        }
+        if(setup)switchRow(tr("نسخ تلقائي يوميًا","Daily backup"),autoLocal){v->
+            if(v)withLocal{withKey{runAction(tr("تم تفعيل النسخ اليومي.","Daily backup enabled.")){SmartStorageCoordinator.backup(c,false);SmartStoragePrefs.enableLocal(c,true)}}}
+            else runAction(tr("تم إيقاف النسخ اليومي.","Daily backup disabled.")){SmartStoragePrefs.enableLocal(c,false)}
+        }
+        if(autoLocal&&localBackupState=="pending")small(tr("النسخ التلقائي في الانتظار.","Automatic backup pending."))
     }
     FormGroup("Google Drive"){
-        Text(when(driveState){"ready"->tr("متصل — تم التحقق من القراءة والكتابة","Connected — read/write verified");"setup"->tr("الحساب متاح، المجلد لم يُجهّز","Account accessible, folder not prepared");"account"->tr("سجّل الدخول بحساب Google","Sign in with Google");"permission"->tr("يحتاج موافقتك للوصول إلى ملفات التطبيق","Consent needed for app files");"conflict"->tr("توجد نسخ مختلفة تحتاج مراجعة","Different versions need review");"error"->tr("لم يكتمل التحقق من الربط","Connection check incomplete");else->tr("جارٍ التحقق","Checking")},color=if(driveReady)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-        if(driveReadable)account?.let{Text(it.email,style=MaterialTheme.typography.bodySmall.copy(textDirection=androidx.compose.ui.text.style.TextDirection.Ltr))}
-        if(drivePath.isNotBlank())small(drivePath) else small(tr("مسار الحفظ المستهدف: My Drive/HatchTracker","Target: My Drive/HatchTracker"))
+        Text(when{driveReady->tr("متصل","Connected");driveReadable->tr("يمكن استعادة النسخ؛ يلزم التحقق للحفظ.","Restore available; verify to back up.");driveState=="account"->tr("اربط حساب Google","Connect Google account");driveState=="error"->tr("تعذر الاتصال","Unable to connect");else->tr("غير متصل","Not connected")},color=if(driveReady)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        if(driveReadable)account?.let{small(it.email)}
+        if(driveReady&&drivePath.isNotBlank())small(drivePath)
         if(driveFailure.isNotBlank())Text(driveFailure,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
-        if(discovery&&driveReadable)small(tr("النسخ المتاحة: ","Available copies: ")+driveEntries.size)
-        if(!driveReady)Button(enabled=!busy,onClick={connectDrive()},modifier=Modifier.fillMaxWidth()){Text(if(driveReadable)tr("تجهيز والتحقق من المجلد","Prepare and verify folder") else if(driveState=="error")tr("إعادة التحقق","Check again") else tr("ربط Google Drive","Connect Google Drive"))}
-        if(driveReady&&setup){
-            DetailLine(tr("آخر نسخة احتياطية","Last backup"),date(driveTime))
+        if(!driveReady)Button(enabled=!busy,onClick={connectDrive()},modifier=Modifier.fillMaxWidth()){Text(if(driveState=="error")tr("إعادة المحاولة","Retry") else tr("ربط Google Drive","Connect Google Drive"))}
+        if(driveReady||driveReadable){
+            if(setup&&driveReady)DetailLine(tr("آخر حفظ سحابي","Last cloud backup"),date(driveTime))
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Button(enabled=!busy,onClick={withKey{runAction(tr("تم حفظ النسخة على Drive والتحقق منها.","Drive backup saved and verified.")){SmartStorageCoordinator.backup(c,true)}}},modifier=Modifier.weight(1f)){Text(tr("نسخ الآن","Back up now"))}
-                if(discovery)OutlinedButton(enabled=!busy,onClick={choose(driveEntries)},modifier=Modifier.weight(1f)){Text(tr("استعادة","Restore"))}
+                if(setup&&driveReady)Button(enabled=!busy,onClick={withKey{runAction(tr("تم حفظ النسخة على Drive والتحقق منها.","Drive backup saved and verified.")){SmartStorageCoordinator.backup(c,true)}}},modifier=Modifier.weight(1f)){Text(tr("نسخ الآن","Back up now"))}
+                OutlinedButton(enabled=!busy,onClick={choose(driveEntries)},modifier=Modifier.weight(1f)){Text(tr("استعادة","Restore"))}
             }
-            HorizontalDivider()
-            switchRow(tr("نسخ احتياطي يومي","Daily backup"),autoDrive){v->if(v)withKey{runAction(tr("تم تفعيل النسخ اليومي على Drive.","Daily Drive backup enabled.")){SmartStoragePrefs.enableDriveBackup(c,true)}} else runAction(tr("تم إيقاف النسخ اليومي.","Daily backup disabled.")){SmartStoragePrefs.enableDriveBackup(c,false)}}
-        }else if(discovery&&driveReadable)OutlinedButton(enabled=!busy,onClick={choose(driveEntries)},modifier=Modifier.fillMaxWidth()){Text(tr("استعادة نسخة من Drive","Restore from Drive"))}
-        if(autoDrive&&driveBackupState.isNotBlank()&&driveBackupState!="verified")small(DriveFailureKind.entries.firstOrNull{it.name.lowercase(java.util.Locale.ROOT)==driveBackupState}?.let{serviceMessage(it)}?:tr("النسخ السحابي يحتاج مراجعة.","Cloud backup needs attention."))
-        if(!driveReady&&setup){
-            if(autoDrive)TextButton(enabled=!busy,onClick={runAction(tr("تم إيقاف النسخ اليومي.","Daily backup disabled.")){SmartStoragePrefs.enableDriveBackup(c,false)}}){Text(tr("إيقاف النسخ اليومي","Stop daily backup"))}
-            if(autoSync)TextButton(enabled=!busy,onClick={runAction(tr("تم إيقاف المزامنة.","Sync disabled.")){SmartStoragePrefs.enableSync(c,false)}}){Text(tr("إيقاف المزامنة التلقائية","Stop auto-sync"))}
         }
-    }
-    if(setup&&driveReady)FormGroup(tr("المزامنة التلقائية","Automatic synchronization")){
-        if(legacyLink){
-            small(tr("يوجد ربط تخزين سابق. يلزم حفظ نسخة وفصل المرجع قبل تشغيل المزامنة الجديدة.","Previous storage link found. Preserve a backup and detach before new sync."))
-            Button(enabled=!busy,onClick={withLocal{withKey{migrateConfirm=true}}},modifier=Modifier.fillMaxWidth()){Text(tr("نقل الربط القديم بأمان","Migrate previous link safely"))}
-        }else{
-            switchRow(tr("مزامنة بيانات العمل مع Drive","Sync work data with Drive"),autoSync){v->if(v)withKey{runAction(tr("تم تفعيل المزامنة. سيتم التحقق من البيانات في الخلفية.","Sync enabled. Data will be checked in the background.")){SmartStoragePrefs.enableSync(c,true)}} else runAction(tr("تم إيقاف المزامنة.","Sync disabled.")){SmartStoragePrefs.enableSync(c,false)}}
-            DetailLine(tr("آخر مزامنة مؤكدة","Last verified sync"),date(syncTime))
+        if(setup&&(driveReady||autoSync||autoDrive)){
+            switchRow(tr("حفظ ومزامنة تلقائيًا","Automatic backup & sync"),autoSync||autoDrive){v->
+                if(!v)runAction(tr("تم إيقاف الحفظ والمزامنة التلقائية.","Automatic backup and sync disabled.")){SmartStoragePrefs.enableCloud(c,false)}
+                else if(driveReady)withKey{afterMigration{runAction(tr("تم تفعيل الحفظ والمزامنة التلقائية.","Automatic backup and sync enabled.")){SmartStorageCoordinator.backup(c,true);SmartStorageCoordinator.sync(c);SmartStoragePrefs.enableCloud(c,true)}}}
+                else connectDrive()
+            }
+            if(driveReady){
+                DetailLine(tr("آخر مزامنة","Last sync"),date(syncTime))
+                TextButton(enabled=!busy,onClick={syncNow()},modifier=Modifier.fillMaxWidth()){Text(tr("مزامنة الآن","Sync now"))}
+            }
             if(syncState=="conflict"||driveState=="conflict"){
-                Text(tr("توجد نسخ متعارضة. اختر النسخة التي تريد اعتمادها دون حذف النسخ الأخرى.","Conflicting versions. Choose a version without deleting other copies."),color=MaterialTheme.colorScheme.error)
-                TextButton(enabled=!busy,onClick={withKey{resolve=true}}){Text(tr("اعتماد بيانات هذا الجهاز","Use this device's data"))}
-            }else if(syncState=="permission")small(tr("جدّد إذن الوصول إلى Drive.","Renew Drive access."))
-            else if(syncState=="pending"||syncState=="legacy")small(tr("المزامنة في الانتظار؛ البيانات المحلية محفوظة.","Sync pending; local data retained."))
+                small(tr("توجد نسخ مختلفة محفوظة. راجعها من استعادة قبل اعتماد بيانات هذا الجهاز.","Different copies are retained. Review Restore before using this device's data."))
+                if(driveReady)TextButton(enabled=!busy,onClick={withKey{afterMigration{resolve=true}}}){Text(tr("اعتماد بيانات هذا الجهاز","Use this device's data"))}
+            }else if(syncState=="pending")small(tr("المزامنة في الانتظار.","Sync pending."))
+            else if(syncState=="permission")small(tr("يحتاج Drive إذن الوصول.","Drive needs permission."))
+            else if(syncState.startsWith("auth_"))small("GOOGLE-AUTH / "+syncState.removePrefix("auth_"))
             else DriveFailureKind.entries.firstOrNull{it.name.lowercase(java.util.Locale.ROOT)==syncState}?.let{small(serviceMessage(it))}
-            if(autoSync){
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    Text(tr("تكرار المزامنة","Sync interval"),Modifier.weight(1f))
-                    Box{
-                        TextButton(onClick={intervalMenu=true}){Text(when(interval){15->tr("15 دقيقة","15 minutes");30->tr("30 دقيقة","30 minutes");360->tr("6 ساعات","6 hours");else->tr("ساعة","1 hour")})}
-                        DropdownMenu(expanded=intervalMenu,onDismissRequest={intervalMenu=false}){listOf(15,30,60,360).forEach{m->DropdownMenuItem(text={Text(if(m>=60)(m/60).toString()+tr(" ساعة"," h") else m.toString()+tr(" دقيقة"," min"))},onClick={intervalMenu=false;interval=m;runAction(tr("تم حفظ التكرار.","Interval saved.")){SmartStoragePrefs.setInterval(c,m)}})}}
-                    }
-                }
-                small(tr("قد يؤخر Android العمل في الخلفية.","Android may defer background work."))
-            }
-            Button(enabled=!busy,onClick={withKey{
-                busy=true;message=""
-                scope.launch{try{
-                    val changed=withContext(Dispatchers.IO){SmartStorageCoordinator.sync(c)}
-                    message=if(changed)tr("تم التحقق من المزامنة.","Synchronization verified.") else tr("لا توجد بيانات عمل تحتاج مزامنة بعد.","No work data to synchronize yet.")
-                }catch(e:CancellationException){throw e}catch(e:Exception){message=failure(e);if(e is SmartStorageConflict)SmartStoragePrefs.syncStatus(c,"conflict")}finally{busy=false;refresh()}}
-            }},modifier=Modifier.fillMaxWidth()){Text(tr("مزامنة الآن","Sync now"))}
+            if(autoDrive&&driveBackupState.isNotBlank()&&driveBackupState!="verified")small(tr("الحفظ السحابي يحتاج مراجعة.","Cloud backup needs attention."))
         }
-    }
-    TextButton(enabled=!busy,onClick={advanced=!advanced},modifier=Modifier.fillMaxWidth()){Text(if(advanced)tr("إخفاء الإعدادات الإضافية","Hide additional settings") else tr("إعدادات إضافية","Additional settings"))}
-    if(advanced)FormGroup(tr("إدارة التخزين","Storage management")){
-        TextButton(enabled=!busy,onClick={keyAction=null;password="";repeat="";keyEdit=true}){Text(if(keyReady)tr("تغيير كلمة الاستعادة","Change recovery password") else tr("إعداد كلمة الاستعادة","Set recovery password"))}
-        TextButton(enabled=!busy,onClick={localPicker.launch(LocalSmartStorage.initialUri())}){Text(tr("إتاحة مسار محلي آخر","Allow another local path"))}
-        if(localPath.isNotBlank())TextButton(enabled=!busy,onClick={scope.launch{try{
-            val uri=withContext(Dispatchers.IO){local.folderUri()}?:error("Folder unavailable")
-            c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"vnd.android.document/directory").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        }catch(_:Exception){message=tr("افتح مجلد HatchTracker من تطبيق الملفات.","Open HatchTracker in your Files app.")}}}){Text(tr("فتح المجلد المحلي","Open local folder"))}
-        if(driveReadable&&drivePath.isNotBlank())TextButton(enabled=!busy,onClick={scope.launch{try{
-            val link=withContext(Dispatchers.IO){DriveSmartStorage.open(c).folderLink()}?:error("Folder unavailable")
-            c.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(link)))
-        }catch(_:Exception){message=tr("تعذر فتح المجلد. افتح HatchTracker في Drive.","Could not open folder. Open HatchTracker in Drive.")}}}){Text(tr("فتح مجلد Drive","Open Drive folder"))}
-        TextButton(enabled=!busy,onClick={refresh()}){Text(tr("البحث عن النسخ مرة أخرى","Search for backups again"))}
-        if(SmartStoragePrefs.driveLinked(c))TextButton(enabled=!busy,onClick={runAction(tr("تم فصل Drive دون حذف الملفات.","Drive disconnected without deleting files.")){SmartStoragePrefs.unlink(c)}}){Text(tr("فصل Google Drive","Disconnect Google Drive"))}
-        if(legacyLink&&!driveReady)TextButton(enabled=!busy,onClick={withLocal{withKey{migrateConfirm=true}}}){Text(tr("نقل الربط القديم بأمان","Migrate previous link safely"))}
+        if(SmartStoragePrefs.driveLinked(c))TextButton(enabled=!busy,onClick={runAction(tr("تم فصل Drive دون حذف الملفات.","Drive disconnected without deleting files.")){SmartStoragePrefs.unlink(c)}}){Text(tr("فصل الحساب","Disconnect"))}
     }
     if(keyEdit)AlertDialog(onDismissRequest={keyEdit=false;keyAction=null;password="";repeat=""},title={Text(tr("كلمة الاستعادة","Recovery password"))},text={
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -300,16 +295,20 @@ import java.time.format.DateTimeFormatter
     restoreKeyEntry?.let{entry->AlertDialog(onDismissRequest={restoreKeyEntry=null;password=""},title={Text(tr("كلمة النسخة السابقة","Original backup password"))},text={
         Column{small(tr("أدخل كلمة هذه النسخة. لن تتغير كلمة النسخ الحالية.","Enter this copy's password. Your current backup password will not change."));OutlinedTextField(password,{password=it},singleLine=true,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))}
     },confirmButton={TextButton(enabled=password.length in 8..256&&!busy,onClick={val value=password;password="";restoreKeyEntry=null;inspect(entry,value)}){Text(tr("تحقق","Verify"))}},dismissButton={TextButton(onClick={restoreKeyEntry=null;password=""}){Text(tr("إلغاء","Cancel"))}})}
-    if(migrateConfirm)AlertDialog(onDismissRequest={migrateConfirm=false},title={Text(tr("نقل الربط القديم؟","Migrate previous storage link?"))},text={Text(tr("سيتم حفظ نسخة محلية كاملة والتحقق منها أولًا، ثم فصل مرجع التخزين السابق مع الاحتفاظ بملفاته. لا تُحذف سجلات أو مرفقات.","A complete verified local backup is saved first, then the old link is detached while its files remain. No records or attachments are deleted."))},confirmButton={TextButton(onClick={
-        migrateConfirm=false;busy=true;message=""
-        scope.launch{try{withContext(Dispatchers.IO){SmartStorageCoordinator.migrateLegacy(c)};message=tr("تم نقل الربط القديم وحفظ النسخة.","Previous link migrated; backup retained.")}
-        catch(e:CancellationException){throw e}catch(e:Exception){message=failure(e)}
-        finally{onStorageChanged();busy=false;refresh()}}
-    }){Text(tr("حفظ ونقل","Back up and migrate"))}},dismissButton={TextButton(onClick={migrateConfirm=false}){Text(tr("إلغاء","Cancel"))}})
+    if(migrateConfirm)AlertDialog(onDismissRequest={migrateConfirm=false;migrationNext=null},title={Text(tr("نقل الربط القديم؟","Migrate previous storage link?"))},text={Text(tr("سيتم حفظ نسخة محلية كاملة والتحقق منها أولًا، ثم فصل مرجع التخزين السابق مع الاحتفاظ بملفاته. لا تُحذف سجلات أو مرفقات.","A complete verified local backup is saved first, then the old link is detached while its files remain. No records or attachments are deleted."))},confirmButton={TextButton(onClick={
+        migrateConfirm=false;busy=true;message="";val next=migrationNext;migrationNext=null
+        scope.launch{try{withContext(Dispatchers.IO){SmartStorageCoordinator.migrateLegacy(c)};legacyLink=false;onStorageChanged();busy=false;if(next!=null)next() else refresh()}
+        catch(e:CancellationException){throw e}catch(e:Exception){busy=false;message=failure(e);onStorageChanged();refresh()}}
+    }){Text(tr("حفظ ونقل","Back up and migrate"))}},dismissButton={TextButton(onClick={migrateConfirm=false;migrationNext=null}){Text(tr("إلغاء","Cancel"))}})
     if(message.isNotBlank()&&!keyEdit&&restoreKeyEntry==null&&preview==null)AlertDialog(onDismissRequest={message=""},title={Text(tr("التخزين والنسخ","Storage and backup"))},text={Text(message)},confirmButton={TextButton(onClick={message=""}){Text(tr("حسنًا","OK"))}})
     if(resolve)AlertDialog(onDismissRequest={resolve=false},title={Text(tr("اعتماد بيانات هذا الجهاز؟","Use this device’s data?"))},text={Text(tr("سيتم اعتماد بيانات هذا الجهاز كنسخة مشتركة جديدة بعد التحقق من النسخ المتعارضة. ستظل النسخ السابقة محفوظة في Drive ويمكن استعادتها. يمكنك إلغاء العملية واختيار نسخة أخرى أولًا.","This device becomes the new shared version after verifying conflicting copies. Previous Drive copies remain available to restore. You can cancel and choose a different copy first."))},confirmButton={TextButton(onClick={resolve=false;runAction{SmartStorageCoordinator.resolveWithLocal(c)}}){Text(tr("اعتماد","Confirm"))}},dismissButton={TextButton(onClick={resolve=false}){Text(tr("إلغاء","Cancel"))}})
     chooser?.let{entries->AlertDialog(onDismissRequest={chooser=null},title={Text(tr("اختر النسخة","Choose a copy"))},text={
         Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            if(entries.isEmpty())Text(tr("لم يُعثر على نسخ في المجلدات المتاحة.","No copies found in accessible folders."))
+            if(localRestoreChooser){
+                TextButton(onClick={chooser=null;afterLocalGrant={restoreLocal()};localPicker.launch(LocalSmartStorage.initialUri())}){Text(tr("البحث في مجلد الهاتف","Search phone folder"))}
+                TextButton(onClick={chooser=null;importBackup.launch(arrayOf("application/zip","application/octet-stream"))}){Text(tr("اختيار ملف نسخة احتياطية","Choose backup file"))}
+            }
             entries.forEach{entry->TextButton(onClick={inspect(entry)},modifier=Modifier.fillMaxWidth()){
                 Column(Modifier.fillMaxWidth()){Text(date(entry.modified),style=MaterialTheme.typography.titleSmall);Text(entry.path,style=MaterialTheme.typography.bodySmall);Text(if(entry.revision!=null)tr("نسخة مزامنة","Sync copy") else tr("نسخة احتياطية","Backup"),style=MaterialTheme.typography.labelSmall)}
             };HorizontalDivider()}
@@ -324,8 +323,8 @@ import java.time.format.DateTimeFormatter
         }
     },confirmButton={TextButton(enabled=!busy,onClick={
         val entry=selected?:return@TextButton
-        if(legacyLink){preview=null;selected=null;message=tr("انقل الربط القديم بأمان من الإعدادات الإضافية، ثم أعد الاستعادة.","Migrate the previous link from additional settings, then restore again.");advanced=true;return@TextButton}
-        if(existingWorkspace&&!keyReady){preview=null;selected=null;keyEdit=true;message=tr("أعد اختيار النسخة بعد إعداد كلمة لحماية البيانات الحالية.","Select the backup again after setting a password to protect current data.");return@TextButton}
+        if(legacyLink){preview=null;selected=null;afterMigration{inspect(entry)};return@TextButton}
+        if(existingWorkspace&&!keyReady){preview=null;selected=null;withKey{inspect(entry)};return@TextButton}
         busy=true;message=""
         scope.launch{try{withContext(Dispatchers.IO){SmartStorageCoordinator.restore(c,entry,p,existingWorkspace)};preview=null;selected=null;message=tr("تمت استعادة بياناتك.","Your data has been restored.")}
             catch(e:CancellationException){throw e}catch(e:Exception){message=failure(e);preview=null;selected=null}

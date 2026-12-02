@@ -138,9 +138,9 @@ class MainActivity : ComponentActivity() {
                 LinearProgressIndicator(progress={ (p.step+1).coerceAtMost(5)/5f },modifier=Modifier.fillMaxWidth().height(5.dp))
                 when(p.step) {
                     0 -> { BrandLogo(); Heading(tr("مرحبًا بك","Welcome")); Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={save(p.copy(arabic=true))},modifier=Modifier.weight(1f)){Text("العربية")};OutlinedButton(onClick={save(p.copy(arabic=false))},modifier=Modifier.weight(1f)){Text("English")}}; AccountPanel(this@MainActivity,p.arabic,onContinue={save(p.advance())}) }
-                    1 -> { Heading(tr("بياناتك السابقة","Your previous data")); SmartStoragePanel(p.arabic,"discover",onAccount={save(p.copy(step=0))}) }
+                    1 -> { Heading(tr("بياناتك السابقة","Your previous data")); SmartStoragePanel(p.arabic,"discover",onAccount={save(p.copy(step=0))},onStorageChanged={save(store.read())}) }
                     2 -> { ProfilePanel(workspaceStore,p.arabic,error,onSaved={save(p.advance())}) }
-                    3 -> { Heading(tr("حفظ بياناتك","Keep your data")); SmartStoragePanel(p.arabic,"setup",onAccount={save(p.copy(step=0))}) }
+                    3 -> { Heading(tr("حفظ بياناتك","Keep your data")); SmartStoragePanel(p.arabic,"setup",onAccount={save(p.copy(step=0))},onStorageChanged={save(store.read())}) }
                     4 -> { Heading(tr("ابقَ على اطلاع","Stay informed")); Text(tr("فعّل الإشعارات لتلقي التنبيهات المهمة. يمكنك تغيير اختيارك لاحقًا.","Enable notifications for important messages. Change your choice anytime.")); AppCoreNotificationSettings(p.arabic) }
                     else -> Heading(tr("أنت جاهز!","You're ready!"))
                 }
@@ -192,16 +192,14 @@ class MainActivity : ComponentActivity() {
                         WorkbookSettings(workspaceStore,p.arabic)
                         var legacy by rememberSaveable{mutableStateOf(false)}
                         TextButton(onClick={legacy=!legacy}){Text(tr("إعدادات الربط السابقة","Previous folder settings"))}
-                        if(legacy)StorageOptions(p,save,::choose)
+                        if(legacy){StorageOptions(p,save,::choose);if(ScheduledBackup.tree(this@MainActivity)!=null)ScheduledBackupPanel(p.arabic)}
+                        RecoveryPanel(workspaceStore,p.arabic)
                         SettingsGroup(tr("استعادة البيانات","Recover data")){SettingsRow(tr("النسخ الاحتياطي والاستعادة","Backup & restore"),R.drawable.ht_refresh){page="backup"}}
                         TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }
                     "backup" -> {
                         Heading(tr("النسخ الاحتياطي والمزامنة","Backup & sync"))
                         SmartStoragePanel(p.arabic,onAccount={accountFromBackup=true;page="account"},onStorageChanged={save(store.read())})
-                        var legacy by rememberSaveable{mutableStateOf(false)}
-                        TextButton(onClick={legacy=!legacy}){Text(tr("استيراد ملفات سابقة وخيارات إضافية","Import older files and more options"))}
-                        if(legacy){BackupPanel(workspaceStore,p.arabic);ScheduledBackupPanel(p.arabic);RecoveryPanel(workspaceStore,p.arabic)}
                         Button(onClick={page="settings"},modifier=Modifier.fillMaxWidth()){Text(tr("تم","Done"))}
                     }
                     "personalization" -> {

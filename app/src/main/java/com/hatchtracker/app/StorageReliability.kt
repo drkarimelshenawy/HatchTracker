@@ -4,7 +4,10 @@ import org.json.JSONObject
 import java.io.IOException
 
 internal enum class DriveFailureKind { CONFIGURATION, QUOTA, THROTTLED, FORBIDDEN, NOT_FOUND, NETWORK, OTHER }
-internal class DriveServiceFailure(val kind:DriveFailureKind,val status:Int=0):IOException("Drive "+kind.name)
+internal class DriveServiceFailure(val kind:DriveFailureKind,val status:Int=0,val consumer:String?=null,val reason:String?=null):IOException("Drive "+kind.name){
+    fun diagnostic()=listOfNotNull("DRIVE",status.takeIf{it>0}?.toString(),reason,consumer?.let{"project "+it}).joinToString(" / ")
+}
+internal class DriveAuthorizationFailure(val status:Int):IOException("Google authorization "+status){fun diagnostic()="GOOGLE-AUTH / "+status}
 internal class LegacyStorageLink:IOException("Previous storage link")
 internal class DriveAccountMismatch:IOException("Drive account mismatch")
 internal object StorageReliability {
@@ -31,7 +34,12 @@ internal object StorageReliability {
             result
         }.getOrDefault(emptySet())
         if(status==401||status==403&&reasons.any{it.equals("insufficientPermissions",true)||it.equals("ACCESS_TOKEN_SCOPE_INSUFFICIENT",true)})return DriveConsentRequired()
-        return DriveServiceFailure(classify(status,reasons),status)
+        val consumer=runCatching{
+            val details=JSONObject(json).getJSONObject("error").optJSONArray("details")?:return@runCatching null
+            (0 until details.length()).mapNotNull{i->details.optJSONObject(i)?.optJSONObject("metadata")?.optString("consumer")?.let{Regex("^projects/([0-9]{1,20})$").matchEntire(it)?.groupValues?.get(1)}}.firstOrNull()
+        }.getOrNull()
+        val reason=reasons.firstOrNull{it.matches(Regex("[A-Za-z0-9_]{1,64}"))}
+        return DriveServiceFailure(classify(status,reasons),status,consumer,reason)
     }
     fun canWriteFolder(canList:Boolean,canAdd:Boolean,trashed:Boolean)=canList&&canAdd&&!trashed
 }

@@ -17,4 +17,17 @@ class StorageReliabilityTest {
         assertFalse(StorageReliability.canWriteFolder(true,false,false))
         assertFalse(StorageReliability.canWriteFolder(true,true,true))
     }
+    @Test fun separatesApiConfigurationFromAuthorizationAndKeepsSafeProjectNumber(){
+        val failure=StorageReliability.error(403,"""{"error":{"details":[{"reason":"SERVICE_DISABLED","metadata":{"consumer":"projects/85827306772"}}]}}""") as DriveServiceFailure
+        assertEquals(DriveFailureKind.CONFIGURATION,failure.kind)
+        assertEquals("85827306772",failure.consumer)
+        assertTrue(failure.diagnostic().contains("DRIVE / 403"))
+        assertEquals("GOOGLE-AUTH / 10",DriveAuthorizationFailure(10).diagnostic())
+        assertTrue(StorageReliability.error(401,"{}") is DriveConsentRequired)
+    }
+    @Test fun doesNotExposeUntrustedConsumerMetadata(){
+        val failure=StorageReliability.error(403,"""{"error":{"details":[{"reason":"SERVICE_DISABLED","metadata":{"consumer":"private@example.com"}}]}}""") as DriveServiceFailure
+        assertNull(failure.consumer)
+        assertFalse(failure.diagnostic().contains("@"))
+    }
 }

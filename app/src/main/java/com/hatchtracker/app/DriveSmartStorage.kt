@@ -26,15 +26,17 @@ internal object DriveAuthorization {
     const val SCOPE="https://www.googleapis.com/auth/drive.file"
     fun request(c:Context,a:GoogleAccountSession.Account):AuthorizationResult{
         check(GoogleAccountSession.current(c)?.uid==a.uid)
-        return Tasks.await(Identity.getAuthorizationClient(c).authorize(AuthorizationRequest.builder()
-            .setAccount(Account(a.email,"com.google")).setRequestedScopes(listOf(Scope(SCOPE))).build()),30,TimeUnit.SECONDS)
+        return try{Tasks.await(Identity.getAuthorizationClient(c).authorize(AuthorizationRequest.builder()
+            .setAccount(Account(a.email,"com.google")).setRequestedScopes(listOf(Scope(SCOPE))).build()),30,TimeUnit.SECONDS)}
+        catch(e:java.util.concurrent.ExecutionException){val cause=e.cause;if(cause is com.google.android.gms.common.api.ApiException)throw DriveAuthorizationFailure(cause.statusCode);throw e}
+        catch(e:com.google.android.gms.common.api.ApiException){throw DriveAuthorizationFailure(e.statusCode)}
     }
-    fun token(c:Context,a:GoogleAccountSession.Account):String{
-        val result=request(c,a)
+    fun grantedToken(result:AuthorizationResult):String{
         if(result.hasResolution())throw DriveConsentRequired()
         if(!result.grantedScopes.contains(SCOPE))throw DriveConsentRequired()
         return result.accessToken?.takeIf{it.isNotBlank()}?:throw DriveConsentRequired()
     }
+    fun token(c:Context,a:GoogleAccountSession.Account)=grantedToken(request(c,a))
 }
 
 /** Only app-authorized files. Immutable uploads, server checksum verification, no blind overwrite.
@@ -47,7 +49,11 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         private const val FIELDS="id,name,mimeType,parents,appProperties,modifiedTime,size,md5Checksum,trashed,capabilities(canListChildren,canAddChildren)"
         fun open(c:Context):DriveSmartStorage{
             val account=GoogleAccountSession.current(c)?:throw DriveConsentRequired()
-            return DriveSmartStorage(c,account,DriveAuthorization.token(c,account)).also{it.verifyAccount()}
+            return openAuthorized(c,account,DriveAuthorization.token(c,account))
+        }
+        fun openAuthorized(c:Context,account:GoogleAccountSession.Account,token:String):DriveSmartStorage{
+            check(GoogleAccountSession.current(c)?.uid==account.uid&&token.isNotBlank())
+            return DriveSmartStorage(c,account,token).also{it.verifyAccount()}
         }
     }
     private fun active(){check(GoogleAccountSession.current(c)?.uid==account.uid){"Google account changed"}}
