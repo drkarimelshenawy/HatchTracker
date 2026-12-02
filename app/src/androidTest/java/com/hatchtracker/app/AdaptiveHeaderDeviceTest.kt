@@ -36,8 +36,10 @@ class AdaptiveHeaderDeviceTest {
                     activity.setContent{
                         MaterialTheme(colorScheme=hatchColors(dark),typography=hatchTypography()){
                             Surface(Modifier.fillMaxSize()){
-                                Column(Modifier.safeDrawingPadding().widthIn(max=320.dp)){
-                                    CompactHatchHeader(Preferences(arabic=ar),name){}
+                                Box(Modifier.safeDrawingPadding()){
+                                    Column(Modifier.widthIn(max=320.dp)){
+                                        CompactHatchHeader(Preferences(arabic=ar),name){}
+                                    }
                                 }
                             }
                         }

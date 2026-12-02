@@ -149,8 +149,8 @@ class StorageDeviceTest {
     @Test fun encryptedPortableArchiveRestoreAndWrongPassword(){
         guard()
         val a=Isolated(ctx);val b=Isolated(ctx)
-        val payload="HatchTracker isolated synthetic attachment".toByteArray()
-        val (f,uri)=document("qa.txt",payload)
+        val payload=PdfReport.make(fixture(),fixture().records,"2026-12-01","2026-12-01",true,ReportOptions(),null)
+        val (f,uri)=document("qa.pdf",payload)
         var archive:File?=null
         try{
             val w=fixture()
