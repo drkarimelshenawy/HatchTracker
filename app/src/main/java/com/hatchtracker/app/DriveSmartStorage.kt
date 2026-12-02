@@ -266,7 +266,9 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         val file=SmartArchives.create(c,w,password)
         try{
             val f=upload(parent,name,JSONObject().put("htKind","backup").put("htHash",hash),file)
-            return SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Backups",true,hash=hash,ownerUid=account.uid)
+            val entry=SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Backups",true,hash=hash,ownerUid=account.uid)
+            inspect(entry,password).close()
+            return entry
         }finally{file.delete()}
     }
     fun publish(w:Workspace,password:String,parentRevision:String?):Revision=publish(w,password,listOfNotNull(parentRevision))
@@ -282,7 +284,9 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         val file=SmartArchives.create(c,w,password)
         try{
             val f=upload(data,name,meta,file)
-            return Revision(SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Data",true,revision,hash,account.uid),parents)
+            val entry=SmartBackupEntry(f.getString("id"),name,System.currentTimeMillis(),root.path+"/Data",true,revision,hash,account.uid)
+            inspect(entry,password).close()
+            return Revision(entry,parents)
         }finally{file.delete()}
     }
 }

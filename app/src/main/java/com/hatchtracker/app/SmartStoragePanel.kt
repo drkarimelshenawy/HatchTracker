@@ -38,7 +38,7 @@ import java.time.format.DateTimeFormatter
     var legacyLink by remember{mutableStateOf(SmartStorageCoordinator.legacyActive(c))}
     var localRestoreChooser by remember{mutableStateOf(false)}
     var migrationNext by remember{mutableStateOf<(() -> Unit)?>(null)}
-    var pendingDriveUid by remember{mutableStateOf<String?>(null)}
+    var pendingDriveUid by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf<String?>(null)}
     var migrateConfirm by remember{mutableStateOf(false)}
     var keyAction by remember{mutableStateOf<(() -> Unit)?>(null)}
     var afterLocalGrant by remember{mutableStateOf<(() -> Unit)?>(null)}
@@ -231,8 +231,8 @@ import java.time.format.DateTimeFormatter
     }
     @Composable fun small(value:String){Text(value,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
     FormGroup(tr("ذاكرة الهاتف","On this device")){
-        val ready=localPath.isNotBlank()&&localWrite
-        small(if(ready)tr("جاهز للحفظ","Ready to back up") else tr("سيطلب التطبيق إذن المجلد عند الحفظ.","Folder access will be requested when needed."))
+        val ready=setup&&localPath.isNotBlank()&&localWrite&&localState!="error"
+        small(if(ready)tr("جاهز للحفظ","Ready to back up") else if(!setup)tr("استعد نسخة محفوظة سابقًا على الهاتف.","Restore a previously saved copy.") else tr("سيطلب التطبيق إذن المجلد عند الحفظ.","Folder access will be requested when needed."))
         if(ready)small(localPath)
         if(setup)DetailLine(tr("آخر نسخة","Last backup"),date(localTime))
         if(discovery&&localAllowed)small(if(localState=="error")tr("لم يكتمل البحث","Search incomplete") else tr("النسخ المتاحة: ","Available copies: ")+localEntries.size)
