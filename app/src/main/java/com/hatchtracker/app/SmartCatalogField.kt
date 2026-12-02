@@ -13,23 +13,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 
 /** One editable field with a trailing arrow. The popup does not steal keyboard focus. */
-@Composable internal fun SmartCatalogField(label:String,w:Workspace,kind:CatalogKind,selected:String,change:(String)->Unit,ar:Boolean,busy:Boolean,add:(CatalogItem,(String)->Unit)->Unit){
+@Composable internal fun SmartCatalogField(label:String,w:Workspace,kind:CatalogKind,choice:DraftChoice,change:(DraftChoice)->Unit,ar:Boolean,busy:Boolean,add:(CatalogItem,(String)->Unit)->Unit){
     fun tr(a:String,b:String)=if(ar)a else b
     val items=w.items.filter{it.kind==kind}
+    val selected=choice.id
     val chosen=items.firstOrNull{it.id==selected}
-    var query by rememberSaveable(kind){mutableStateOf(chosen?.name.orEmpty())}
+    val query=chosen?.name?:choice.text
     var open by remember{mutableStateOf(false)}
     var all by remember{mutableStateOf(false)}
     var fieldWidth by remember{mutableIntStateOf(0)}
     val density=LocalDensity.current
-    LaunchedEffect(chosen?.id,chosen?.name){if(chosen!=null)query=chosen.name}
     val available=items.filter{!it.archived||it.id==selected}
     val matches=CatalogSearch.matches(available,if(all)"" else query)
     val normalized=CatalogSearch.normalize(query)
     val exact=items.firstOrNull{CatalogSearch.normalize(it.name)==normalized}
     Box(Modifier.fillMaxWidth()){
         OutlinedTextField(value=query,onValueChange={v->
-            query=v;change("");all=false;open=true
+            change(DraftChoice(text=v));all=false;open=true
         },label={Text(label)},placeholder={Text(tr("اكتب أو اختر","Type or choose"))},enabled=!busy,singleLine=true,
             modifier=Modifier.fillMaxWidth().onSizeChanged{fieldWidth=it.width}.onFocusChanged{if(!it.isFocused)open=false},
             shape=RoundedCornerShape(14.dp),
@@ -39,15 +39,15 @@ import androidx.compose.ui.window.PopupProperties
         DropdownMenu(expanded=open&&!busy,onDismissRequest={open=false},properties=PopupProperties(focusable=false),
             modifier=Modifier.width(with(density){fieldWidth.toDp()}).heightIn(max=300.dp)){
             matches.forEach{i->
-                DropdownMenuItem(text={Text((if(i.pinned)"★  " else "")+i.name+(if(i.archived)tr(" (مؤرشف)"," (archived)") else ""))},onClick={query=i.name;change(i.id);open=false})
+                DropdownMenuItem(text={Text((if(i.pinned)"★  " else "")+i.name+(if(i.archived)tr(" (مؤرشف)"," (archived)") else ""))},onClick={change(DraftChoice(i.id,i.name));open=false})
             }
             if(!all&&normalized.isNotEmpty()&&exact==null){
                 DropdownMenuItem(text={Text(tr("إضافة «","Add “")+query.trim()+tr("»","”"),color=MaterialTheme.colorScheme.primary)},onClick={
                     val item=CatalogItem(Workspace.newId(),kind,query.trim())
-                    add(item){id->query=item.name;change(id);open=false}
+                    add(item){id->change(DraftChoice(id,item.name));open=false}
                 })
             }else if(!all&&normalized.isNotEmpty()&&exact?.archived==true&&exact.id!=selected){
-                DropdownMenuItem(text={Text(tr("استعادة واختيار «","Restore and select “")+exact.name+tr("»","”"))},onClick={add(exact.copy(archived=false)){id->query=exact.name;change(id);open=false}})
+                DropdownMenuItem(text={Text(tr("استعادة واختيار «","Restore and select “")+exact.name+tr("»","”"))},onClick={add(exact.copy(archived=false)){id->change(DraftChoice(id,exact.name));open=false}})
             }
             if(matches.isEmpty()&&(all||normalized.isEmpty()))DropdownMenuItem(text={Text(tr("اكتب اسمًا للإضافة","Type a name to add"))},onClick={open=false})
         }
