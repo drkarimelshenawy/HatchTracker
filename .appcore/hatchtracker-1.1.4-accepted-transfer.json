@@ -1,0 +1,12 @@
+{
+  "ownerApprovedDiscovery": true,
+  "distributionApproved": false,
+  "physicalAcceptance": "PENDING",
+  "source": "eb32b71286591ac41c92fd2b86c8b31d133ad4c5",
+  "versionName": "1.1.4",
+  "versionCode": 6,
+  "build_run": 46810856438,
+  "bridge_commit": "378035045a72400e8b181e9704faf7ff4b1b8e6c",
+  "artifact_id": 15572016067,
+  "artifact_sha256": "5304fe9c11cb53386a7b2751d5da5fe10d0f3a48e9812c66b85d8545af1d42b8"
+}

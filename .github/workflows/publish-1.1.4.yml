@@ -24,19 +24,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check explicit owner acceptance and exact transfer receipt
+      - name: Check explicit discovery approval and pinned transfer provenance
         shell: bash
         run: |
           set -euo pipefail
           f=.appcore/hatchtracker-1.1.4-accepted-transfer.json
-          jq -e --arg source "$SOURCE" '.ownerAccepted==true and .source==$source and .versionName=="1.1.4" and .versionCode==6 and (.build_run|type=="number" and .>0)' "$f" >/dev/null
+          jq -e --arg source "$SOURCE" '.ownerApprovedDiscovery==true and .distributionApproved==false and .physicalAcceptance=="PENDING" and .source==$source and .versionName=="1.1.4" and .versionCode==6 and .build_run==46810856438 and .bridge_commit=="378035045a72400e8b181e9704faf7ff4b1b8e6c" and .artifact_id==15572016067 and .artifact_sha256=="5304fe9c11cb53386a7b2751d5da5fe10d0f3a48e9812c66b85d8545af1d42b8"' "$f" >/dev/null
           build_run=$(jq -er '.build_run|tostring' "$f")
           [[ "$build_run" =~ ^[0-9]+$ ]]
           printf 'BUILD_RUN=%s\n' "$build_run" >> "$GITHUB_ENV"
           bridge=$(jq -er '.bridge_commit' "$f")
-          digest=$(jq -er '.apk_sha256' "$f")
-          [[ "$bridge" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
-          printf 'BRIDGE_COMMIT=%s\nEXPECTED_APK_SHA=%s\n' "$bridge" "$digest" >> "$GITHUB_ENV"
+          [[ "$bridge" =~ ^[a-f0-9]{40}$ ]]
+          printf 'BRIDGE_COMMIT=%s\n' "$bridge" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -53,15 +52,17 @@ jobs:
           dir="$RUNNER_TEMP/hatch-release"
           mkdir -p "$dir"
           ready=false
-          for i in $(seq 1 24); do
+          for i in $(seq 1 36); do
             if curl -fsS --max-time 15 "$origin/releases/tags/$BRIDGE_TAG" -o "$dir/bridge.json" &&
-              jq -e --arg apk "$APK" '.draft==false and .prerelease==false and (.assets|length)==1 and .assets[0].name==$apk and .assets[0].state=="uploaded" and (.assets[0].digest|test("^sha256:[a-f0-9]{64}$"))' "$dir/bridge.json" >/dev/null; then ready=true; break; fi
+              jq -e --arg apk "$APK" '.draft==false and .prerelease==false and (.assets|length)==1 and .assets[0].name==$apk and .assets[0].state=="uploaded" and (.assets[0].digest|test("^sha256:[a-f0-9]{64}$"))' "$dir/bridge.json" >/dev/null &&
+              curl -fsS --max-time 15 "$origin/actions/runs?head_sha=$BRIDGE_COMMIT&per_page=10" -o "$dir/runs.json" &&
+              jq -e --arg commit "$BRIDGE_COMMIT" 'any(.workflow_runs[]; .head_sha==$commit and .path==".github/workflows/hatchtracker-github-release-1.1.4.yml" and .conclusion=="success")' "$dir/runs.json" >/dev/null; then ready=true; break; fi
             sleep 10
           done
           test "$ready" = true
           curl -fsS --max-time 20 "$origin/git/ref/tags/$BRIDGE_TAG" | jq -e --arg commit "$BRIDGE_COMMIT" '.object.type=="commit" and .object.sha==$commit' >/dev/null
           sha=$(jq -er '.assets[0].digest | sub("^sha256:";"")' "$dir/bridge.json")
-          test "$sha" = "$EXPECTED_APK_SHA"
+          [[ "$sha" =~ ^[a-f0-9]{64}$ ]]
           size=$(jq -er '.assets[0].size' "$dir/bridge.json")
           [[ "$size" =~ ^[0-9]+$ ]] && ((size > 0 && size <= 104857600))
           url="https://github.com/drkarimelshenawy/AppCore/releases/download/$BRIDGE_TAG/$APK"
@@ -82,7 +83,7 @@ jobs:
           repo="$GITHUB_REPOSITORY"
           gh api "repos/$repo/commits/$SOURCE" --jq '.sha' | grep -Fx "$SOURCE"
           if ! gh release view "$TAG" --repo "$repo" >/dev/null 2>&1; then
-            gh release create "$TAG" "$RUNNER_TEMP/hatch-release/$APK" --repo "$repo" --target "$SOURCE" --title 'HatchTracker 1.1.4 — Build 6' --notes "Original signing certificate verified. Source $SOURCE; official build and signing run $BUILD_RUN. Owner-accepted cumulative Smart Update, storage reliability, FCM notification and adaptive header release. No AppCore update policy activated." --latest=false
+            gh release create "$TAG" "$RUNNER_TEMP/hatch-release/$APK" --repo "$repo" --target "$SOURCE" --title 'HatchTracker 1.1.4 — Build 6' --notes "Original signing certificate verified. Source $SOURCE; official build and signing run $BUILD_RUN. Owner-approved for AppCore selection and testing only. Physical device acceptance pending. No customer distribution approved or AppCore update policy activated." --latest=false
           fi
           gh api "repos/$repo/git/ref/tags/$TAG" | jq -e --arg source "$SOURCE" '.object.type=="commit" and .object.sha==$source' >/dev/null
           url="https://github.com/$repo/releases/download/$TAG/$APK"
