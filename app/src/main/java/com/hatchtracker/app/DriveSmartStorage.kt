@@ -32,7 +32,7 @@ internal object DriveAuthorization {
     fun token(c:Context,a:GoogleAccountSession.Account):String{
         val result=request(c,a)
         if(result.hasResolution())throw DriveConsentRequired()
-        check(result.grantedScopes.contains(SCOPE))
+        if(!result.grantedScopes.contains(SCOPE))throw DriveConsentRequired()
         return result.accessToken?.takeIf{it.isNotBlank()}?:throw DriveConsentRequired()
     }
 }
@@ -44,7 +44,7 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         private const val API="https://www.googleapis.com/drive/v3"
         private const val UPLOAD="https://www.googleapis.com/upload/drive/v3"
         private const val FOLDER="application/vnd.google-apps.folder"
-        private const val FIELDS="id,name,mimeType,parents,appProperties,modifiedTime,size,md5Checksum,trashed"
+        private const val FIELDS="id,name,mimeType,parents,appProperties,modifiedTime,size,md5Checksum,trashed,capabilities(canListChildren,canAddChildren)"
         fun open(c:Context):DriveSmartStorage{
             val account=GoogleAccountSession.current(c)?:throw DriveConsentRequired()
             return DriveSmartStorage(c,account,DriveAuthorization.token(c,account)).also{it.verifyAccount()}
@@ -63,10 +63,15 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
             setRequestProperty("Accept","application/json")
         }
     }
-    private fun response(h:HttpURLConnection):JSONObject{
+    private fun requireSuccess(h:HttpURLConnection){
         val code=h.responseCode
-        if(code==401||code==403)throw DriveConsentRequired()
-        if(code !in 200..299)throw IOException("Drive request failed: "+code)
+        if(code !in 200..299){
+            val body=h.errorStream?.use{input->val buf=ByteArray(16384);var n=0;while(n<buf.size){val read=input.read(buf,n,buf.size-n);if(read<=0)break;n+=read};String(buf,0,n,Charsets.UTF_8)}.orEmpty()
+            throw StorageReliability.error(code,body)
+        }
+    }
+    private fun response(h:HttpURLConnection):JSONObject{
+        requireSuccess(h)
         val body=h.inputStream.bufferedReader(Charsets.UTF_8).use{it.readText()}
         return JSONObject(body)
     }
@@ -79,7 +84,7 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
     }
     private fun verifyAccount(){
         val user=json(API+"/about?fields="+encode("user(emailAddress)")).getJSONObject("user")
-        check(user.optString("emailAddress").equals(account.email,true)){"Drive account mismatch"}
+        if(!user.optString("emailAddress").equals(account.email,true))throw DriveAccountMismatch()
     }
     private fun list(query:String):List<JSONObject>{
         val out=mutableListOf<JSONObject>();var page:String?=null;var count=0
@@ -137,6 +142,39 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         listOf("Data","Attachments","Backups","Exports").forEach{sub(root,it,true)}
         return root
     }
+    /** Explicit connect verifies a fixed, non-personal marker by upload and actual download.
+     * Existing marker is reused, never overwritten. No work data is used by this probe. */
+    fun verifyLayout(create:Boolean):Root?{
+        val root=root(create)?:return null
+        fun writable(id:String){
+            val f=get(id);val caps=f.optJSONObject("capabilities")?:throw DriveServiceFailure(DriveFailureKind.FORBIDDEN)
+            if(!StorageReliability.canWriteFolder(caps.optBoolean("canListChildren"),caps.optBoolean("canAddChildren"),f.optBoolean("trashed")))throw DriveServiceFailure(DriveFailureKind.FORBIDDEN)
+        }
+        writable(root.id)
+        val folders=listOf("Data","Attachments","Backups","Exports").associateWith{name->
+            (sub(root,name,create)?:return null).also{writable(it)}
+        }
+        val parent=folders.getValue("Backups")
+        val marker="HatchTracker-Connection-v1.txt"
+        val expected="HatchTracker connection verification v1\n".toByteArray(Charsets.UTF_8)
+        val existing=one(list(q(parent)+" in parents and name = "+q(marker)))
+        val id=if(existing!=null){
+            if(prop(existing,"htKind")!="connection"||existing.optString("size").toLongOrNull()!=expected.size.toLong())throw SmartStorageConflict()
+            existing.getString("id")
+        }else{
+            if(!create)return null
+            val tmp=File.createTempFile("ht-connection-", ".txt",c.cacheDir)
+            try{tmp.writeBytes(expected);upload(parent,marker,JSONObject().put("htKind","connection"),tmp,"text/plain").getString("id")}finally{tmp.delete()}
+        }
+        val h=connect(API+"/files/"+encode(id)+"?alt=media","GET")
+        try{
+            requireSuccess(h)
+            val read=h.inputStream.use{input->val bytes=ByteArray(expected.size+1);var n=0;while(n<bytes.size){val got=input.read(bytes,n,bytes.size-n);if(got<=0)break;n+=got};bytes.copyOf(n)}
+            if(!read.contentEquals(expected))throw SmartStorageConflict()
+        }finally{h.disconnect()}
+        active()
+        return root
+    }
     private fun archiveEntries(parent:String,kind:String,path:String):List<SmartBackupEntry>{
         val all=list(q(parent)+" in parents and appProperties has { key='htKind' and value="+q(kind)+" }")
         return all.map{f->
@@ -181,9 +219,7 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
             init.doOutput=true;init.setRequestProperty("Content-Type","application/json; charset=UTF-8")
             init.setRequestProperty("X-Upload-Content-Type",mime);init.setRequestProperty("X-Upload-Content-Length",file.length().toString())
             init.setFixedLengthStreamingMode(bytes.size);init.outputStream.use{it.write(bytes)}
-            val code=init.responseCode
-            if(code==401||code==403)throw DriveConsentRequired()
-            check(code in 200..299){"Drive upload initialization failed"}
+            requireSuccess(init)
             session=init.getHeaderField("Location")?:throw IOException("Drive upload session missing")
         }finally{init.disconnect()}
         val put=connect(session,"PUT")
@@ -202,9 +238,7 @@ internal class DriveSmartStorage(private val c:Context,private val account:Googl
         val tmp=File.createTempFile("ht-drive-", ".htb",c.cacheDir)
         val h=connect(API+"/files/"+encode(entry.id)+"?alt=media","GET")
         try{
-            val code=h.responseCode
-            if(code==401||code==403)throw DriveConsentRequired()
-            check(code in 200..299)
+            requireSuccess(h)
             h.inputStream.use{i->tmp.outputStream().use{o->SmartArchives.copyLimited(i,o)}}
             check(tmp.length()==meta.getString("size").toLong()&&md5(tmp)==meta.getString("md5Checksum"))
             val preview=SmartArchives.inspect(c,tmp,password)

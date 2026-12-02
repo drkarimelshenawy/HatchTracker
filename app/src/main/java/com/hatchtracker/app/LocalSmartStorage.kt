@@ -31,7 +31,9 @@ internal class LocalSmartStorage(private val c:Context) {
         for(id in listOf(DIRECT,FALLBACK)){
             grants.filter{DocumentsContract.getTreeDocumentId(it.uri)==id}.forEach{g->
                 val j=SafJournal(c,g.uri)
-                result.add(Folder(g.uri,j.root(),pathFor(id),g.isWritePermission))
+                val root=j.root()
+                val exists=runCatching{resolver.query(root,arrayOf(Document.COLUMN_MIME_TYPE),null,null,null)?.use{it.moveToFirst()&&it.getString(0)==Document.MIME_TYPE_DIR}==true}.getOrDefault(false)
+                if(exists)result.add(Folder(g.uri,root,pathFor(id),g.isWritePermission))
             }
         }
         if(result.none{it.path==pathFor(FALLBACK)}){
@@ -44,6 +46,18 @@ internal class LocalSmartStorage(private val c:Context) {
         return result.distinctBy{it.path}
     }
     fun authorized()=resolver.persistedUriPermissions.any{it.isReadPermission&&supported(it.uri)}
+    fun prepare():String{
+        val folder=folders(true).firstOrNull{it.writable}?:throw IOException("Shared storage permission required")
+        val j=SafJournal(c,folder.tree)
+        val backups=j.child(folder.uri,"Backups",Document.MIME_TYPE_DIR,true)?:throw IOException("Backup folder unavailable")
+        val name="HatchTracker-Connection-v1.txt"
+        val doc=j.child(backups,name,"text/plain",true)?:throw IOException("Connection marker unavailable")
+        val expected="HatchTracker connection verification v1\n".toByteArray(Charsets.UTF_8)
+        val old=j.read(doc,1024)
+        if(old.isEmpty()){j.compareAndWrite(doc,old,expected)}else check(old.contentEquals(expected)){"Connection marker differs"}
+        check(j.read(doc,1024).contentEquals(expected)){"Local verification failed"}
+        return folder.path
+    }
     fun writeAuthorized()=resolver.persistedUriPermissions.any{it.isReadPermission&&it.isWritePermission&&supported(it.uri)}
     fun folderUri():Uri?=folders().firstOrNull{it.writable}?.uri?:folders().firstOrNull()?.uri
     fun location():String?=folders().firstOrNull{it.writable}?.path?:folders().firstOrNull()?.path

@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit
 class SyncWorker(context:Context,params:WorkerParameters):Worker(context,params){
     companion object {
         private val lock=Any()
+        internal fun <T> withStorageLock(action:()->T):T=synchronized(lock){action()}
         private const val PERIODIC="hatchtracker-storage-periodic"
         private const val IMMEDIATE="hatchtracker-storage-now"
         fun install(c:Context){

@@ -189,8 +189,8 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick={page="settings"}){Text(tr("تم","Done"))}
                     }
                     "backup" -> {
-                        Heading(tr("النسخ الاحتياطي والاستعادة","Backup & restore"))
-                        SmartStoragePanel(p.arabic,onAccount={page="account"})
+                        Heading(tr("النسخ الاحتياطي والمزامنة","Backup & sync"))
+                        SmartStoragePanel(p.arabic,onAccount={page="account"},onStorageChanged={save(store.read())})
                         var legacy by rememberSaveable{mutableStateOf(false)}
                         TextButton(onClick={legacy=!legacy}){Text(tr("استيراد ملفات سابقة وخيارات إضافية","Import older files and more options"))}
                         if(legacy){BackupPanel(workspaceStore,p.arabic);ScheduledBackupPanel(p.arabic);RecoveryPanel(workspaceStore,p.arabic)}

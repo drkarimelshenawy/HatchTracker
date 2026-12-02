@@ -78,15 +78,15 @@ internal object SmartStorageCoordinator {
         SmartStoragePrefs.saved(c,cloud,entry,hash)
         true
     }
-    fun inspect(c:Context,entry:SmartBackupEntry):BackupArchive.Preview=synchronized(lock){
-        val key=BackupPasswordVault.get(c)
+    fun inspect(c:Context,entry:SmartBackupEntry,overridePassword:String?=null):BackupArchive.Preview=synchronized(lock){
+        val key=overridePassword?:BackupPasswordVault.get(c)
         if(entry.cloud){account(c);DriveSmartStorage.open(c).inspect(entry,key)} else LocalSmartStorage(c).inspect(entry,key)
     }
     fun restore(c:Context,entry:SmartBackupEntry,preview:BackupArchive.Preview,replaceExisting:Boolean=false)=synchronized(lock){
         val uid=if(entry.cloud)account(c).uid else null
         if(entry.cloud){check(entry.ownerUid==uid);entry.hash?.let{check(SmartArchives.hash(preview.workspace)==it)}}
         val store=WorkspaceStore(c);val current=store.read()
-        check(!legacyActive(c)){"Existing folder link must be detached first"}
+        if(legacyActive(c))throw LegacyStorageLink()
         if(current.pristine())BackupArchive(c).restore(preview,store)
         else{
             check(replaceExisting&&!legacyActive(c)){"Existing workspace retained"}
@@ -117,7 +117,7 @@ internal object SmartStorageCoordinator {
     }
     fun resolveWithLocal(c:Context)=synchronized(lock){
         val a=account(c);val key=password(c)
-        if(legacyActive(c))throw SmartStorageConflict()
+        if(legacyActive(c))throw LegacyStorageLink()
         val store=WorkspaceStore(c);val local=store.read()
         val drive=DriveSmartStorage.open(c);val heads=WorkspaceMerge.heads(drive.revisions())
         check(heads.isNotEmpty()&&heads.size<=16&&!local.pristine()){"No current workspace to resolve"}
@@ -136,16 +136,35 @@ internal object SmartStorageCoordinator {
             BackupPasswordVault.set(c,value)
         }
     }
-    private fun legacyActive(c:Context):Boolean{
+    fun legacyActive(c:Context):Boolean{
         val p=LocalStore(c).read()
         return p.excel.target==StorageTarget.DRIVE||p.attachments.target==StorageTarget.DRIVE||MasterWorkbook(c).bound()!=null
+    }
+    /** Explicit user-approved migration: verify a portable local backup before touching old
+     * settings; serialize against the legacy worker; archive pending workbook bytes; retain all external files. */
+    fun migrateLegacy(c:Context)=synchronized(lock){
+        SyncWorker.withStorageLock{
+            if(!legacyActive(c))return@withStorageLock
+            val key=password(c)
+            val workspace=WorkspaceStore(c).read()
+            val entry=LocalSmartStorage(c).backup(workspace,key,false)
+            SmartStoragePrefs.saved(c,false,entry,SmartArchives.hash(workspace))
+            val local=LocalStore(c);val previous=local.read();val workbook=MasterWorkbook(c)
+            check(WorkspaceStore(c).read()==workspace){"Local data changed; retry with latest workspace"}
+            // Stop future provider writes first. If detachment fails the existing binding stays
+            // blocked; retry safely, never resume writing to an uncertain previous target.
+            local.save(previous.copy(excel=StorageChoice(),attachments=StorageChoice()))
+            if(workbook.bound()!=null){if(workbook.hasPending())workbook.archivePendingAndDetach() else workbook.forgetBinding()}
+            check(!legacyActive(c))
+            SyncWorker.enqueue(c)
+        }
     }
     /** Conservative immutable revision protocol. The previous local state is archived before any
      * remote apply; concurrent local edits abort the compare-and-replace. Multiple remote heads
      * or overlapping changes stop synchronization, retaining every version. */
     fun sync(c:Context):Boolean=synchronized(lock){
         val a=account(c);val key=password(c)
-        if(legacyActive(c))throw SmartStorageConflict()
+        if(legacyActive(c))throw LegacyStorageLink()
         val store=WorkspaceStore(c);val local=store.read();val localHash=SmartArchives.hash(local)
         val drive=DriveSmartStorage.open(c)
         val revisions=drive.revisions()
@@ -227,10 +246,11 @@ class SmartStorageWorker(context:Context,parameters:WorkerParameters):Worker(con
             try{action()}
             catch(e:DriveConsentRequired){SmartStoragePrefs.status(c,cloud,"permission")}
             catch(e:SmartStorageConflict){SmartStoragePrefs.status(c,cloud,"conflict")}
+            catch(e:DriveServiceFailure){SmartStoragePrefs.status(c,cloud,e.kind.name.lowercase(java.util.Locale.ROOT));if(e.kind in setOf(DriveFailureKind.NETWORK,DriveFailureKind.THROTTLED))retry=true}
             catch(e:Exception){SmartStoragePrefs.status(c,cloud,"pending");retry=true}
         }
         if(SmartStoragePrefs.localAuto(c))attempt(false){SmartStorageCoordinator.backup(c,false,true)}
-        if(SmartStoragePrefs.sync(c))try{SmartStorageCoordinator.sync(c)}catch(_:DriveConsentRequired){SmartStoragePrefs.syncStatus(c,"permission")}catch(_:SmartStorageConflict){SmartStoragePrefs.syncStatus(c,"conflict")}catch(_:Exception){SmartStoragePrefs.syncStatus(c,"pending");retry=true}
+        if(SmartStoragePrefs.sync(c))try{SmartStorageCoordinator.sync(c)}catch(_:DriveConsentRequired){SmartStoragePrefs.syncStatus(c,"permission")}catch(_:SmartStorageConflict){SmartStoragePrefs.syncStatus(c,"conflict")}catch(_:LegacyStorageLink){SmartStoragePrefs.syncStatus(c,"legacy")}catch(e:DriveServiceFailure){SmartStoragePrefs.syncStatus(c,e.kind.name.lowercase(java.util.Locale.ROOT));if(e.kind in setOf(DriveFailureKind.NETWORK,DriveFailureKind.THROTTLED))retry=true}catch(_:Exception){SmartStoragePrefs.syncStatus(c,"pending");retry=true}
         // Independent cloud backup is still safe even when synchronization detects a conflict.
         if(SmartStoragePrefs.driveAuto(c))attempt(true){SmartStorageCoordinator.backup(c,true,true)}
         return if(retry)Result.retry() else Result.success()
