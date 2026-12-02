@@ -15,7 +15,7 @@ trap collect EXIT
 /usr/bin/timeout 20s "$ADB" shell svc wifi disable
 /usr/bin/timeout 20s "$ADB" shell svc data disable
 /usr/bin/timeout 20s "$ADB" shell dumpsys connectivity > runtime-evidence/offline-connectivity.txt
-gradle --offline --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.qaIsolatedEmulator=true '-Pandroid.testInstrumentationRunnerArguments.class=com.hatchtracker.app.StorageDeviceTest,com.hatchtracker.app.AdaptiveHeaderDeviceTest'
+gradle --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.qaIsolatedEmulator=true '-Pandroid.testInstrumentationRunnerArguments.class=com.hatchtracker.app.StorageDeviceTest,com.hatchtracker.app.AdaptiveHeaderDeviceTest'
 python - <<'PY'
 from pathlib import Path
 from xml.etree import ElementTree as ET

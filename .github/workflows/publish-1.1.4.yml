@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 12
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE: 89312b815345bcf4f5d68630163fea43637d35c6
+      SOURCE: eb32b71286591ac41c92fd2b86c8b31d133ad4c5
       BRIDGE_TAG: hatchtracker-v1.1.4-vc6
       TAG: v1.1.4
       APK: HatchTracker-1.1.4-signed.apk
