@@ -89,6 +89,11 @@ object PdfReport {
             line(tr("إجماليات العملاء","Customer totals"),title)
             table(listOf(tr("العميل","Customer"),tr("الطيور","Birds"),tr("الهاتشات","Hatches")),listOf(430,190,contentWidth-620),
                 rows.groupBy{it.customerId}.map{(id,group)->val t=w.summarize(group);listOf(names[id]?.name?:id,t.birds.toString(),t.hatches.toString())})
+            if(rows.any{it.hatchId.isNotBlank()}){
+                line(tr("إجماليات الهاتشات","Hatch totals"),title)
+                table(listOf(tr("اسم الهاتش","Hatch name"),tr("الطيور","Birds"),tr("العمليات","Operations")),listOf(430,190,contentWidth-620),
+                    rows.groupBy{it.hatchId}.map{(id,group)->val t=w.summarize(group);listOf(names[id]?.name?:tr("سجلات قديمة بلا اسم","Legacy unnamed records"),t.birds.toString(),t.hatches.toString())})
+            }
             if(options.detailed){
             line(tr("السجلات","Records"),title)
             table(listOf(tr("التاريخ","Day"),"Hatch",tr("العميل","Customer"),tr("الطيور","Birds"),tr("الطريقة","Method")),listOf(110,160,180,120,contentWidth-570),rows.map{r->listOf(r.day.toString(),w.hatchName(r),names[r.customerId]?.name?:r.customerId,r.birds.toString(),names[r.methodId]?.name?:r.methodId)})

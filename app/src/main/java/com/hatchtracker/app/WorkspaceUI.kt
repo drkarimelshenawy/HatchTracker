@@ -432,7 +432,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
             dismissButton={TextButton(enabled=!busy,onClick={form=false}){Text(tr("إلغاء","Cancel"))}})
     }
     OutlinedTextField(query,{query=it},placeholder={Text(tr("بحث","Search"))},modifier=Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(16.dp),leadingIcon={Icon(painterResource(R.drawable.ht_search),null,Modifier.size(20.dp))})
-    val visible=CatalogSearch.matches(items,query)
+    val visible=if(query.isBlank())items else CatalogSearch.matches(items,query)
     SectionTitle(tr("القائمة","Directory")+" ("+visible.size+")")
     if(visible.isEmpty())FormGroup(tr("لا توجد عناصر","No items")){Text(tr("اضغط إضافة جديد للبدء.","Tap Add new to get started."),style=MaterialTheme.typography.bodySmall)}
     visible.forEach{i->key(i.id){

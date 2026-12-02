@@ -48,11 +48,14 @@ object Workbook {
             ordered.map{listOf(it.name,totals.consumption[it.id]?:BigDecimal.ZERO,it.unit)}
         val attachmentNotes=w.attachments.any{it.notes.isNotEmpty()}
         val sheets=if(report){
-            val reportRecords=records.map{row->row.take(5+ordered.size)+(if(options.notes) listOf(row[5+ordered.size]) else emptyList())+(if(extended)listOf(row[row.size-2]) else emptyList())}
+            val reportRecords=records.map{row->
+                val visible=row.take(5+ordered.size)+(if(options.notes) listOf(row[5+ordered.size]) else emptyList())
+                if(extended)visible.mapIndexed{i,v->if(i==1)row[row.size-2] else v}+listOf(if(row===records.first())"Operation No." else row[1]) else visible
+            }
             val customerSummary=listOf(listOf("Customer","Birds","Hatches","Work days"))+rows.groupBy{it.customerId}.map{(id,group)->val t=w.summarize(group);listOf(names[id],t.birds,t.hatches,t.days)}
             val cover=listOf(listOf("HatchTracker — Vaccination report","Value"),listOf("Period",period),listOf("Generated",java.time.LocalDate.now().toString()))+
                 (if(options.identity)listOf(listOf("Company",w.profile.company),listOf("Engineer",w.profile.engineer),listOf("Job",w.profile.job)) else emptyList())
-            val refs=listOf(listOf("Record ID","Day","Hatch","Attachment","Relative Path")+(if(options.notes)listOf("Notes") else emptyList()))+w.attachments.filter{a->rows.any{it.id==a.recordId}}.map{a->val r=rows.first{it.id==a.recordId};listOf(a.recordId,r.day.toString(),r.number,a.name,a.relativePath)+(if(options.notes)listOf(a.notes) else emptyList())}
+            val refs=listOf(listOf("Record ID","Day","Hatch","Attachment","Relative Path")+(if(options.notes)listOf("Notes") else emptyList())+(if(extended)listOf("Hatch Name") else emptyList()))+w.attachments.filter{a->rows.any{it.id==a.recordId}}.map{a->val r=rows.first{it.id==a.recordId};listOf(a.recordId,r.day.toString(),r.number,a.name,a.relativePath)+(if(options.notes)listOf(a.notes) else emptyList())+(if(extended)listOf(w.hatchName(r)) else emptyList())}
             listOf(Sheet("Report",cover),Sheet("Summary",summary),Sheet("Customer totals",customerSummary))+(if(extended)listOf(Sheet("Hatch totals",listOf(listOf("Hatch Name","Birds","Operations","Work days"))+rows.groupBy{it.hatchId}.map{(id,group)->val t=w.summarize(group);listOf(names[id]?:"Legacy (unnamed)",t.birds,t.hatches,t.days)})) else emptyList())+
                 (if(options.detailed)listOf(Sheet("Records",reportRecords,(listOf(3)+(5 until 5+ordered.size)).toSet())) else emptyList())+
                 (if(options.attachmentReferences)listOf(Sheet("Attachments",refs)) else emptyList())

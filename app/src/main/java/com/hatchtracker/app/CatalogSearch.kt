@@ -10,7 +10,7 @@ internal object CatalogSearch {
     private fun distance(a:String,b:String):Int{
         var prev=IntArray(b.length+1){it}
         for(i in a.indices){val row=IntArray(b.length+1);row[0]=i+1
-            for(j in b.indices)row[j+1]=minOf(row[j]+1,prev[j+1]+1,prev[j]+if(a[i]==b[j])0 else 1)
+            for(j in b.indices)row[j+1]=minOf(row[j]+1,prev[j+1]+1,prev[j]+(if(a[i]==b[j])0 else 1))
             prev=row
         }
         return prev.last()
@@ -24,8 +24,8 @@ internal object CatalogSearch {
                 n==q->0
                 n.startsWith(q)->1
                 n.contains(q)->2
-                q.length>=3&&q.length<=120&&n.split(' ').any{word->word.length<=120&&distance(q,word.take(q.length))<=if(q.length>=7)2 else 1}->3
-                q.length>=4&&q.length<=120&&n.length<=120&&distance(q,n)<=if(q.length>=7)2 else 1->4
+                q.length>=3&&q.length<=120&&n.split(' ').any{word->word.length<=120&&distance(q,word.take(q.length))<=(if(q.length>=7)2 else 1)}->3
+                q.length>=4&&q.length<=120&&n.length<=120&&distance(q,n)<=(if(q.length>=7)2 else 1)->4
                 else->99
             }
         }
