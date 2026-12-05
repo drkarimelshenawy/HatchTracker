@@ -56,7 +56,6 @@ class MainActivity : ComponentActivity() {
         updateForeground=true
         runCatching{DailyReminder.refresh(this)}
         AppCoreInstallation.refresh(this)
-        RegisteredAccountWorker.enqueue(this)
         SmartStorageWorker.enqueue(this)
     }
     override fun onCreate(savedInstanceState: Bundle?) {

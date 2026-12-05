@@ -92,15 +92,17 @@ class RegisteredAccountWorker(c:Context,params:WorkerParameters):Worker(c,params
     companion object{
         const val NAME="ht-gateway-account-report"
         private const val DECISION_GENERATION="decision-generation"
+        private const val DECISION_DEADLINE="decision-deadline"
         fun enqueue(c:Context,freshSignIn:Boolean=false){
-            if(!BuildConfig.ACCOUNTS_REGISTRY)return
+            if(!freshSignIn||!BuildConfig.ACCOUNTS_REGISTRY)return
             val uid=GoogleAccountSession.current(c)?.uid?:return
             if(!AccountGatewayConsent.due(c,uid))return
             runCatching{
                 val generation=AccountGatewayConsent.generation(c)
-                WorkManager.getInstance(c).enqueueUniqueWork(NAME,if(freshSignIn)ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+                val deadline=System.currentTimeMillis()+AccountSharingChoice.DECISION_WINDOW_MS
+                WorkManager.getInstance(c).enqueueUniqueWork(NAME,ExistingWorkPolicy.REPLACE,
                     OneTimeWorkRequestBuilder<RegisteredAccountWorker>()
-                        .setInputData(workDataOf(DECISION_GENERATION to generation))
+                        .setInputData(workDataOf(DECISION_GENERATION to generation,DECISION_DEADLINE to deadline))
                         .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                         .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build())
             }
@@ -111,8 +113,9 @@ class RegisteredAccountWorker(c:Context,params:WorkerParameters):Worker(c,params
         if(!BuildConfig.ACCOUNTS_REGISTRY)return Result.success()
         val uid=GoogleAccountSession.current(c)?.uid?:return Result.success()
         val generation=inputData.getLong(DECISION_GENERATION,-1)
-        if(generation<0)return Result.success()
-        fun permitted()=!isStopped&&GoogleAccountSession.current(c)?.uid==uid&&AccountGatewayConsent.allowed(c,uid)&&AccountGatewayConsent.generation(c)==generation
+        val deadline=inputData.getLong(DECISION_DEADLINE,-1)
+        if(generation<0||deadline<0)return Result.success()
+        fun permitted()=AccountSharingChoice.isFresh(System.currentTimeMillis(),deadline)&&!isStopped&&GoogleAccountSession.current(c)?.uid==uid&&AccountGatewayConsent.allowed(c,uid)&&AccountGatewayConsent.generation(c)==generation
         if(!permitted()||AccountGatewayConsent.state(c,uid)=="fresh_consent_required")return Result.success()
         val result=try{
             val identity=GoogleAccountSession.identityToken(c,uid)
