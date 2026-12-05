@@ -52,13 +52,20 @@ internal object AccountGatewayContract{
 
 internal object AccountGatewayConsent{
     private fun p(c:Context)=c.getSharedPreferences("ht-account-gateway-v1",Context.MODE_PRIVATE)
-    fun allowed(c:Context,uid:String)=p(c).getString("uid",null)==uid&&p(c).getBoolean("consent",false)
+    fun allowed(c:Context,uid:String):Boolean{
+        val prefs=p(c)
+        return AccountSharingChoice.permits(uid,prefs.getString("uid",null),prefs.getInt("policy",0),prefs.getBoolean("consent",false))
+    }
     fun state(c:Context,uid:String?)=if(uid!=null&&p(c).getString("uid",null)==uid)p(c).getString("state","").orEmpty() else ""
     @Synchronized fun record(c:Context,uid:String,allow:Boolean){
         check(GoogleAccountSession.current(c)?.uid==uid)
-        check(p(c).edit().putString("uid",uid).putBoolean("consent",allow).putString("state",if(allow)"pending" else "declined")
-            .putLong("generation",p(c).getLong("generation",0)+1).remove("last").remove("version").commit())
+        val prefs=p(c)
+        val saved=prefs.edit().putString("uid",uid).putBoolean("consent",allow)
+            .putInt("policy",AccountSharingChoice.INLINE_NOTICE).putString("state",if(allow)"pending" else "declined")
+            .putLong("generation",prefs.getLong("generation",0)+1).remove("last").remove("version").commit()
+        if(!saved&&allow)stop(c)
         if(!allow)cancel(c)
+        check(saved)
     }
     fun generation(c:Context)=p(c).getLong("generation",0)
     @Synchronized fun update(c:Context,uid:String,generation:Long,result:AccountGatewayResult){
@@ -73,7 +80,7 @@ internal object AccountGatewayConsent{
         return p(c).getInt("version",0)!=BuildConfig.VERSION_CODE||now<last||now-last>=if(state(c,uid)=="accepted")86400000L else 300000L
     }
     @Synchronized fun stop(c:Context){
-        check(p(c).edit().remove("uid").remove("consent").remove("state").remove("last").remove("version")
+        check(p(c).edit().remove("uid").remove("consent").remove("policy").remove("state").remove("last").remove("version")
             .putLong("generation",p(c).getLong("generation",0)+1).commit())
         cancel(c)
     }
@@ -84,13 +91,16 @@ internal object AccountGatewayConsent{
 class RegisteredAccountWorker(c:Context,params:WorkerParameters):Worker(c,params){
     companion object{
         const val NAME="ht-gateway-account-report"
-        fun enqueue(c:Context){
+        private const val DECISION_GENERATION="decision-generation"
+        fun enqueue(c:Context,freshSignIn:Boolean=false){
             if(!BuildConfig.ACCOUNTS_REGISTRY)return
             val uid=GoogleAccountSession.current(c)?.uid?:return
             if(!AccountGatewayConsent.due(c,uid))return
             runCatching{
-                WorkManager.getInstance(c).enqueueUniqueWork(NAME,ExistingWorkPolicy.KEEP,
+                val generation=AccountGatewayConsent.generation(c)
+                WorkManager.getInstance(c).enqueueUniqueWork(NAME,if(freshSignIn)ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
                     OneTimeWorkRequestBuilder<RegisteredAccountWorker>()
+                        .setInputData(workDataOf(DECISION_GENERATION to generation))
                         .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                         .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build())
             }
@@ -100,7 +110,8 @@ class RegisteredAccountWorker(c:Context,params:WorkerParameters):Worker(c,params
         val c=applicationContext
         if(!BuildConfig.ACCOUNTS_REGISTRY)return Result.success()
         val uid=GoogleAccountSession.current(c)?.uid?:return Result.success()
-        val generation=AccountGatewayConsent.generation(c)
+        val generation=inputData.getLong(DECISION_GENERATION,-1)
+        if(generation<0)return Result.success()
         fun permitted()=!isStopped&&GoogleAccountSession.current(c)?.uid==uid&&AccountGatewayConsent.allowed(c,uid)&&AccountGatewayConsent.generation(c)==generation
         if(!permitted()||AccountGatewayConsent.state(c,uid)=="fresh_consent_required")return Result.success()
         val result=try{
