@@ -8,14 +8,9 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.google.android.gms.tasks.Tasks
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -59,7 +54,7 @@ internal object GoogleAccountSession {
         return current(activity)?:error("Verified Google account unavailable")
     }
     suspend fun signOut(c:Context){
-        runCatching{AccountGatewayConsent.stop(c)}
+        runCatching{FreshAppAccountRegistration.stop(c)}
         SmartStoragePrefs.unlink(c)
         if(available())auth(c).signOut()
         CredentialManager.create(c).clearCredentialState(ClearCredentialStateRequest())
@@ -78,32 +73,24 @@ internal object GoogleAccountSession {
     var account by remember{mutableStateOf(GoogleAccountSession.current(activity))}
     var busy by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
-    var share by rememberSaveable{mutableStateOf(false)}
-    var sharing by remember{mutableStateOf(account?.let{AccountGatewayConsent.allowed(activity,it.uid)}==true)}
     val scope=rememberCoroutineScope()
-    fun login(allowReporting:Boolean){
+    fun login(){
         busy=true;message=""
         scope.launch{
             try{
-                val before=account?.uid
+                val before=GoogleAccountSession.current(activity)?.uid
                 val signed=GoogleAccountSession.signIn(activity)
                 if(before!=null&&before!=signed.uid){
-                    runCatching{AccountGatewayConsent.stop(activity)}
+                    runCatching{FreshAppAccountRegistration.stop(activity)}
                     SmartStoragePrefs.unlink(activity)
                 }
                 account=signed
                 SmartStoragePrefs.allowDiscovery(activity)
                 if(BuildConfig.ACCOUNTS_REGISTRY){
-                    // Bind the inline choice to this successful Google session. Network reporting stays in WorkManager.
-                    sharing=withContext(Dispatchers.IO){
-                        runCatching{
-                            AccountGatewayConsent.record(activity,signed.uid,allowReporting)
-                            if(allowReporting) RegisteredAccountWorker.enqueue(activity,freshSignIn=true)
-                            allowReporting
-                        }.getOrDefault(false)
-                    }
+                    // Only the explicit account button reaches this after a newly verified Google sign-in.
+                    // Schedule best-effort delivery separately from Drive and the UI lifecycle.
+                    runCatching{RegisteredAccountWorker.enqueueFromSignIn(activity,signed.uid)}
                 }
-                share=false
                 onContinue()
             }catch(e:CancellationException){throw e}
             catch(_:GetCredentialCancellationException){message=tr("تم إلغاء تسجيل الدخول.","Sign-in cancelled.")}
@@ -111,47 +98,47 @@ internal object GoogleAccountSession {
             finally{busy=false}
         }
     }
-    FormGroup(tr("حساب Google","Google account")){
+    FormGroup(tr("حساب HatchTracker","HatchTracker account")){
         val active=account
         if(active!=null){
             Text(active.name.ifBlank{active.email},style=MaterialTheme.typography.titleLarge)
             Text(active.email,modifier=Modifier.fillMaxWidth(),style=MaterialTheme.typography.bodySmall.copy(textDirection=androidx.compose.ui.text.style.TextDirection.Ltr))
             if(onboarding)Button(enabled=!busy,onClick=onContinue,modifier=Modifier.fillMaxWidth()){Text(tr("متابعة","Continue"))}
-            if(BuildConfig.ACCOUNTS_REGISTRY&&!onboarding&&sharing){
-                TextButton(enabled=!busy,onClick={
-                    val stopped=runCatching{AccountGatewayConsent.record(activity,active.uid,false)}.isSuccess
-                    sharing=AccountGatewayConsent.allowed(activity,active.uid)
-                    if(!stopped) message=tr("تعذر حفظ اختيارك. حاول مرة أخرى.","Could not save your choice. Try again.")
-                }){Text(tr("إيقاف مشاركة بيانات الحساب","Stop sharing account details"))}
-            }
+            else HatchGoogleAccountAction(ar, switching=true, enabled=!busy&&GoogleAccountSession.available(), onSignIn=::login)
             OutlinedButton(enabled=!busy,onClick={
                 busy=true;message=""
                 scope.launch{
                     try{GoogleAccountSession.signOut(activity)}
                     catch(e:CancellationException){throw e}
                     catch(_:Exception){message=tr("تعذر إكمال تسجيل الخروج.","Sign-out could not be completed.")}
-                    finally{account=GoogleAccountSession.current(activity);sharing=account?.let{AccountGatewayConsent.allowed(activity,it.uid)}==true;share=false;busy=false}
+                    finally{account=GoogleAccountSession.current(activity);busy=false}
                 }
-            },modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل الخروج / تغيير الحساب","Sign out / change account"))}
+            },modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل الخروج","Sign out"))}
         }else{
-            Text(tr("اربط حساب Google لتسهيل النسخ الاحتياطي والمزامنة. يُستخدم بريدك الإلكتروني للتعريف بحسابك وتقديم الدعم الفني.","Connect your Google account to simplify backup and sync. Your email address is used to identify your account and provide technical support."),style=MaterialTheme.typography.bodyMedium)
-            if(BuildConfig.ACCOUNTS_REGISTRY){
-                Row(
-                    modifier=Modifier.fillMaxWidth().toggleable(value=share,enabled=!busy,role=Role.Checkbox,onValueChange={share=it}).heightIn(min=48.dp),
-                    verticalAlignment=Alignment.CenterVertically,
-                    horizontalArrangement=Arrangement.spacedBy(8.dp)
-                ){
-                    Checkbox(checked=share,onCheckedChange=null,enabled=!busy)
-                    Text(tr("أوافق على مشاركة بيانات الحساب للدعم (اختياري)","Share account details for support (optional)"),modifier=Modifier.weight(1f))
-                }
-                Text(tr("تشمل المشاركة الاسم والبريد الموثق ومعرّف الحساب والتطبيق والمنصة والإصدار وأوقات التسجيل. يمكنك تسجيل الدخول بدون تفعيل هذا الاختيار.","This shares your name, verified email, account identifier, app, platform, version and registration times. Leave it unchecked to sign in without sharing."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Button(enabled=!busy&&GoogleAccountSession.available(),onClick={login(share)},modifier=Modifier.fillMaxWidth()){Text(tr("تسجيل الدخول باستخدام Google","Sign in with Google"))}
+            HatchGoogleAccountAction(ar, switching=false, enabled=!busy&&GoogleAccountSession.available(), onSignIn=::login)
             OutlinedButton(enabled=!busy,onClick=onContinue,modifier=Modifier.fillMaxWidth()){Text(tr("المتابعة بدون حساب","Continue without an account"))}
         }
         Text(tr("بيانات عملك محفوظة على جهازك. ربط Drive واستعادة النسخ من إعدادات التخزين.","Work data is saved on your device. Connect Drive and restore backups in storage settings."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         HatchPrivacyLink(ar)
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun HatchGoogleAccountAction(ar:Boolean,switching:Boolean,enabled:Boolean,onSignIn:()->Unit) {
+    fun tr(a:String,b:String)=if(ar)a else b
+    if(BuildConfig.ACCOUNTS_REGISTRY) Text(
+        tr("نستخدم اسمك وبريدك للتعريف بحساب HatchTracker وتقديم الدعم.","We use your name and email to identify your HatchTracker account and provide support."),
+        style=MaterialTheme.typography.bodySmall,
+        color=MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Button(enabled=enabled,onClick=onSignIn,modifier=Modifier.fillMaxWidth()){
+        Text(when {
+            switching && BuildConfig.ACCOUNTS_REGISTRY -> tr("تبديل حساب HatchTracker باستخدام Google","Switch HatchTracker account with Google")
+            switching -> tr("تبديل حساب Google","Switch Google account")
+            BuildConfig.ACCOUNTS_REGISTRY -> tr("إنشاء حساب HatchTracker أو الدخول باستخدام Google","Create or sign in to HatchTracker with Google")
+            else -> tr("تسجيل الدخول باستخدام Google","Sign in with Google")
+        })
     }
 }

@@ -18,9 +18,9 @@ HatchTracker لإدارة التحصينات وسجلات العمل والتق�
 
 تسجيل Google اختياري. يستخدم التطبيق Firebase Authentication للتعرّف على الحساب، ويمكنه اقتراح الاسم والبريد في حقول الملف المهني الفارغة القابلة للتعديل. يُستخدم عنوان بريدك الإلكتروني للتعريف بحسابك وتقديم الدعم الفني. لا نطلب كلمة مرور Google، ولا نصل إلى رسائل Gmail أو جهات اتصالك أو ملفاتك خارج الصلاحيات التي تمنحها للتطبيق. لا نجمع محتويات حسابك الشخصي. تغيير الحساب لا ينقل مساحة العمل.
 
-### مشاركة بيانات الحساب للدعم
+### سجل حسابات الدعم
 
-عند تفعيل خدمة الحسابات لهذا الإصدار، يمكنك اختيار المشاركة بجوار زر تسجيل Google؛ الاختيار غير مفعّل مسبقًا ويمكنك تسجيل الدخول بدونه. إذا اخترت المشاركة، تُرسل بيانات تعريف الحساب إلى خدمة إدارة الحسابات: الاسم والبريد الموثق ومعرف الحساب التقني، والتطبيق والمنصة والإصدار، وأوقات التسجيل الأولى والأخيرة. تُحدَّث بيانات الحساب بدل إنشاء سجل مكرر. تتحقق الخدمة من الحساب والتطبيق عبر Firebase Authentication وFirebase App Check؛ تُرسل رموز التحقق عبر HTTPS ولا تُحفظ في سجل الحساب أو النسخ الاحتياطية. لا تُرسل سجلات العمل أو المرفقات أو محتويات Drive. يمكنك إيقاف المشاركة المستقبلية دون تعطيل تسجيل الدخول أو النسخ أو المزامنة.
+عند إنشاء حساب HatchTracker أو تسجيل الدخول إليه باستخدام Google، نستخدم اسمك وبريدك الموثّقين للتعرّف على حسابك وتقديم الدعم. يحفظ سجل حسابات الدعم المقيّد الاسم والبريد ومعرّف الحساب والتطبيق والمنصة والإصدار وتاريخ أول وآخر تسجيل. لا تُضاف الحسابات المرتبطة سابقًا في الخلفية. لا تحتاج إلى تفعيل Google Drive أو المزامنة لتسجيل الدخول. لا تُحفظ سجلات العمل أو ملفات Drive أو رموز التحقق في هذا السجل.
 
 ### الخدمات التشغيلية
 
@@ -28,7 +28,7 @@ HatchTracker لإدارة التحصينات وسجلات العمل والتق�
 
 ### الاحتفاظ والحقوق والدعم
 
-إيقاف المشاركة أو تسجيل الخروج أو إزالة التطبيق لا يحذف سجل الحساب الإداري السابق. لا توجد مدة حذف تلقائي ثابتة؛ يُحتفظ بالسجل فقط ما دام لازمًا لغرضه وفق الحقوق والالتزامات المنطبقة. قد يُحتفظ بمؤشر حذف محدود لمنع إعادة تسجيل الحساب بقرار قديم. يمكنك طلب الوصول أو التصحيح أو الحذف وفق المتطلبات المنطبقة عبر AppCore.web@gmail.com. حذف التطبيق قد يزيل البيانات المحلية؛ احتفظ بنسخة مستقلة. تطبق Google وFirebase ومزود التخزين سياساتهم الخاصة. تُستضاف الصفحة العامة لدى Cloudflare الذي قد يعالج بيانات تقنية لتسليمها وتأمينها.
+تسجيل الخروج أو إزالة التطبيق لا يحذف سجل الحساب الإداري السابق. لا توجد مدة حذف تلقائي ثابتة؛ يُحتفظ بالسجل فقط ما دام لازمًا لغرضه وفق الحقوق والالتزامات المنطبقة. قد يُحتفظ بمؤشر حذف محدود لمنع إعادة تسجيل الحساب بقرار قديم. يمكنك طلب الوصول أو التصحيح أو الحذف وفق المتطلبات المنطبقة عبر AppCore.web@gmail.com. حذف التطبيق قد يزيل البيانات المحلية؛ احتفظ بنسخة مستقلة. تطبق Google وFirebase ومزود التخزين سياساتهم الخاصة. تُستضاف الصفحة العامة لدى Cloudflare الذي قد يعالج بيانات تقنية لتسليمها وتأمينها.
 
 ## English
 
@@ -48,9 +48,9 @@ Your recovery password is protected locally with Android Keystore and is not sen
 
 Google sign-in is optional and uses Firebase Authentication to identify the account. HatchTracker can suggest your name and email in empty, editable professional profile fields. Your email address is used to identify your account and provide technical support. We do not request your Google password, collect the contents of your personal account or access your Gmail messages, contacts or files beyond the permissions you grant. Changing Google accounts does not move your workspace.
 
-### Sharing account details for support
+### Support account directory
 
-When account reporting is enabled for your release, you can choose to share in the Google sign-in screen. This is not preselected, and you can sign in without sharing. If you choose to share, the account service receives your name, verified email, technical account identifier, app, platform, version, and first and most recent registration times. An existing account record is updated rather than duplicated. Firebase Authentication and Firebase App Check verify the account and app. Verification tokens are sent over HTTPS and are not retained in the registry or backups. Work records, attachments and Drive contents are not sent. You can stop future reporting without disabling sign-in, backup or sync.
+When you create or sign in to your HatchTracker account with Google, we use your verified name and email to identify your account and provide support. The restricted support directory stores your name, email, account identifier, app, platform, version, and first and most recent sign-in dates. Previously linked accounts are not added in the background. You do not have to enable Google Drive or sync to sign in. Work records, Drive files and verification tokens are excluded from this directory.
 
 ### Operational services
 
@@ -58,6 +58,6 @@ Limited technical data include an installation identifier, platform, version and
 
 ### Retention, rights and support
 
-Stopping sharing, signing out or uninstalling does not delete a previous administrative account record. There is no fixed automatic deletion period; records are retained only as needed for their purpose, subject to applicable rights and obligations. A minimal deletion marker may be retained to prevent old decisions from creating the record again. You can request access, correction or deletion when applicable at AppCore.web@gmail.com. Uninstalling may remove local data; keep an independent backup. Google, Firebase and your chosen storage provider have their own policies. Cloudflare hosts the public website and may process technical request data to deliver and protect it.
+Signing out or uninstalling does not delete a previous administrative account record. There is no fixed automatic deletion period; records are retained only as needed for their purpose, subject to applicable rights and obligations. A minimal deletion marker may be retained to prevent old decisions from creating the record again. You can request access, correction or deletion when applicable at AppCore.web@gmail.com. Uninstalling may remove local data; keep an independent backup. Google, Firebase and your chosen storage provider have their own policies. Cloudflare hosts the public website and may process technical request data to deliver and protect it.
 
 Google: https://policies.google.com/privacy · Firebase: https://firebase.google.com/support/privacy
