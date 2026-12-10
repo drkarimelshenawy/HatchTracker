@@ -23,6 +23,20 @@ assert report.sheetnames == ["Report","Summary","Customer totals","Records","Att
 assert report["Records"]["D4"].value == "=SUM(D2:D3)"
 assert report["Records"]["F4"].value == "=SUM(F2:F3)"
 assert report["Records"]["D2"].data_type == "n"
+assert report["Records"]["E1"].value == "Injection type"
+assert report["Records"]["E2"].value == "SC"  # preserve historical method
+assert report["Records"]["L1"].value == "Total quantity (unit unspecified)"
+assert report["Records"]["L2"].value == 1.25
+assert report["Records"]["L3"].value == 2.75
+assert report["Records"]["L4"].value == "=SUM(L2:L3)"
+assert "Spray" not in [c.value for c in report["Records"][1]]
+assert "Other" not in [c.value for c in report["Records"][1]]
+cached = load_workbook(root / "HatchTracker-sample-report.xlsx", data_only=True)
+assert cached["Records"]["D4"].value == 30000
+assert cached["Records"]["F4"].value == 4
+assert cached["Records"]["L4"].value == 4
+assert any(r[0] == "Total quantity (unit unspecified)" and r[1] == 4 for r in cached["Summary"].values)
+
 assert len(report["Report"]._images) == 1
 assert report["Customer totals"]["B2"].value == 30000
 assert report["Attachments"]["F2"].value == "مرفق اختبار"
