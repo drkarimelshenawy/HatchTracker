@@ -1,0 +1,79 @@
+name: Publish verified HatchTracker 1.1.7 and stable download
+on:
+  push:
+    branches: [release/hatchtracker-1.1.7-build9]
+    paths: ['.github/workflows/publish-1.1.7.yml']
+permissions:
+  contents: write
+concurrency:
+  group: hatchtracker-release-1-1-7
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'drkarimelshenawy/HatchTracker' && github.ref == 'refs/heads/release/hatchtracker-1.1.7-build9'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: 59042b847ac39491288e91764a5f1ea2736233d5
+      BRIDGE_COMMIT: e70f3bc088cea8cde85f95214669e5f5554c4214
+      BRIDGE_TAG: hatchtracker-v1.1.7-vc9
+      BRIDGE_APK: HatchTracker-1.1.7-signed.apk
+      TAG: v1.1.7
+      APK: HatchTracker.apk
+      SIGNER: cb4fb170917ad565b33be0ebda9f7f97e2c21e59745739eba86253f6eff91c84
+    steps:
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Verify the immutable, successfully signed bridge and download exact bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          api=https://api.github.com/repos/drkarimelshenawy/AppCore
+          curl -fsSL --retry 2 --max-time 45 "$api/git/ref/tags/$BRIDGE_TAG" -o bridge-ref.json
+          jq -e --arg source "$BRIDGE_COMMIT" '.object.type=="commit" and .object.sha==$source' bridge-ref.json >/dev/null
+          curl -fsSL --retry 2 --max-time 45 "$api/releases/tags/$BRIDGE_TAG" -o bridge.json
+          url="https://github.com/drkarimelshenawy/AppCore/releases/download/$BRIDGE_TAG/$BRIDGE_APK"
+          jq -e --arg apk "$BRIDGE_APK" --arg url "$url" --arg source "$SOURCE" '.draft==false and .prerelease==false and (.body|contains($source)) and (.body|contains("48655844430")) and (.assets|length)==1 and .assets[0].name==$apk and .assets[0].state=="uploaded" and .assets[0].browser_download_url==$url and (.assets[0].digest|test("^sha256:[a-f0-9]{64}$")) and .assets[0].size>0 and .assets[0].size<100000000' bridge.json >/dev/null
+          digest="$(jq -r '.assets[0].digest|sub("^sha256:";"")' bridge.json)"
+          size="$(jq -r '.assets[0].size' bridge.json)"
+          jq -e --arg digest "$digest" '.body|contains($digest)' bridge.json >/dev/null
+          curl -fsSL --retry 2 --max-time 120 --max-filesize "$size" --proto '=https' --proto-redir '=https' "$url" -o "$APK"
+          test "$(stat -c %s "$APK")" = "$size"
+          printf '%s  %s\n' "$digest" "$APK" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$APK" > signer.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $SIGNER" signer.txt
+          grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' signer.txt
+          "$tools/aapt" dump badging "$APK" | grep -F "package: name='com.hatchtracker.app' versionCode='9' versionName='1.1.7'"
+          printf 'APK_SHA=%s\nAPK_SIZE=%s\n' "$digest" "$size" >> "$GITHUB_ENV"
+      - name: Publish owner-requested release and confirm public discovery and permanent download
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          repo="$GITHUB_REPOSITORY"
+          gh api "repos/$repo/commits/$SOURCE" --jq '.sha' | grep -Fx "$SOURCE"
+          latest="$(gh api "repos/$repo/releases/latest" --jq .tag_name)"
+          [[ "$latest" == v1.1.6 || "$latest" == "$TAG" ]] || { echo "Unexpected latest release: $latest; refusing to replace it"; exit 1; }
+          if ! gh release view "$TAG" --repo "$repo" >/dev/null 2>&1; then
+            gh release create "$TAG" "$APK" --repo "$repo" --target "$SOURCE" --title 'HatchTracker 1.1.7 — Build 9' --notes "Verified official signed APK, source $SOURCE, build/sign run 48655844430, SHA256 $APK_SHA. Unit tests, lint, independent Excel and seven emulator acceptance cases passed. Physical device acceptance pending. AppCore distribution policy remains unchanged." --latest
+          fi
+          gh api "repos/$repo/git/ref/tags/$TAG" | jq -e --arg source "$SOURCE" '.object.type=="commit" and .object.sha==$source' >/dev/null
+          url="https://github.com/$repo/releases/download/$TAG/$APK"
+          gh api "repos/$repo/releases/tags/$TAG" | jq -e --arg hash "sha256:$APK_SHA" --argjson size "$APK_SIZE" --arg apk "$APK" --arg url "$url" '.draft==false and .prerelease==false and (.assets|length)==1 and .assets[0].name==$apk and .assets[0].state=="uploaded" and .assets[0].digest==$hash and .assets[0].size==$size and .assets[0].browser_download_url==$url' >/dev/null
+          gh api "repos/$repo/releases/latest" | jq -e --arg tag "$TAG" --arg hash "sha256:$APK_SHA" --arg apk "$APK" '.tag_name==$tag and any(.assets[]; .name==$apk and .state=="uploaded" and .digest==$hash)' >/dev/null
+          curl -fsSL --retry 3 --max-time 45 "https://api.github.com/repos/$repo/releases?per_page=20" -o discovery.json
+          jq -e --arg tag "$TAG" --arg hash "sha256:$APK_SHA" --arg url "$url" --arg apk "$APK" 'any(.[]; .tag_name==$tag and .draft==false and .prerelease==false and any(.assets[]; .name==$apk and .state=="uploaded" and .digest==$hash and .browser_download_url==$url))' discovery.json >/dev/null
+          stable="https://github.com/$repo/releases/latest/download/$APK"
+          curl -fsSL --retry 3 --max-time 120 --max-filesize "$APK_SIZE" --proto '=https' --proto-redir '=https' "$stable" -o public.apk
+          test "$(stat -c %s public.apk)" = "$APK_SIZE"
+          printf '%s  public.apk\n' "$APK_SHA" | sha256sum -c -
+          echo "Public stable link verified without authentication: $stable"
+          echo "AppCore source discovery candidate verified: $url"
+          echo "APK SHA256: $APK_SHA"
+          echo "APK bytes: $APK_SIZE"
+          printf 'Stable: %s\nAppCore candidate: %s\nSHA256: %s\n' "$stable" "$url" "$APK_SHA" >> "$GITHUB_STEP_SUMMARY"
