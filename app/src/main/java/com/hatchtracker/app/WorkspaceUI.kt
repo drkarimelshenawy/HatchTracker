@@ -573,7 +573,12 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     val birds=form.birds
     val notes=form.notes
     val amounts=form.amounts
-    val issues=if(submitted) HatchInputValidation.errors(w,old,day,number,customer,birds,method,amounts,ar,hatch) else emptyMap()
+    fun validation():Map<String,String>{
+        val errors=HatchInputValidation.errors(w,old,day,number,customer,birds,method,amounts,ar,hatch).toMutableMap()
+        if(!CustomerFeedback.allowedMethod(w,method,old))errors["method"]=tr("اختر نوع الحقن: يدوي أو مكن","Choose manual or machine injection")
+        return errors
+    }
+    val issues=if(submitted) validation() else emptyMap()
     val requests=remember(w.items){(listOf("day","number","hatch","customer","birds","method")+w.items.map{"product:"+it.id}).associateWith{BringIntoViewRequester()}}
     var attempt by remember{mutableIntStateOf(0)}
     LaunchedEffect(attempt){if(attempt>0)issues.keys.firstOrNull()?.let{requests[it]?.bringIntoView()}}
@@ -598,21 +603,55 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
         SmartCatalogField(tr("العميل *","Customer *"),w,CatalogKind.CUSTOMER,form.customer,{change(form.copy(customer=it))},ar,busy,addItem)
         issue("customer")
         OutlinedTextField(birds,{change(form.copy(birds=it))},label={Text(tr("عدد الطيور *","Flock Size *"))},enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth(),singleLine=true,isError=issues.containsKey("birds"),supportingText=if(issues.containsKey("birds")) {{issue("birds")}} else null)
-        SmartCatalogField(tr("الطريقة *","Method *"),w,CatalogKind.METHOD,form.method,{change(form.copy(method=it))},ar,busy,addItem)
+        Text(tr("نوع الحقن *","Injection type *"),style=MaterialTheme.typography.labelLarge)
+        val selectedMethod=CustomerFeedback.method(w,method)
+        val selectedInjection=selectedMethod?.let{CustomerFeedback.injection(it.name)}
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            CustomerFeedback.Injection.entries.forEach{type->
+                val selected=selectedInjection==type
+                val select:()->Unit={
+                    val item=CustomerFeedback.findMethod(w,type)
+                    if(item!=null&&!item.archived)change(form.copy(method=DraftChoice(item.id,item.name)))
+                    else {
+                        val choice=item?.copy(archived=false)?:CatalogItem(Workspace.newId(),CatalogKind.METHOD,type.ar)
+                        addItem(choice){id->change(form.copy(method=DraftChoice(id,choice.name)))}
+                    }
+                }
+                if(selected)Button(onClick=select,enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(if(ar)type.ar else type.en)}
+                else OutlinedButton(onClick=select,enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(if(ar)type.ar else type.en)}
+            }
+        }
+        if(selectedMethod!=null&&selectedInjection==null)Text(tr("الطريقة السابقة: ","Previous method: ")+selectedMethod.name,style=MaterialTheme.typography.bodySmall)
         issue("method")
     }
     FormGroup(tr("الأصناف المستخدمة","Product consumption")){
         Text(tr("أدخل الكميات المستخدمة فقط؛ اترك غير المستخدم فارغًا.","Enter only used quantities; leave unused products blank."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        w.items.filter{it.kind==CatalogKind.PRODUCT&&(!it.archived||amounts.containsKey(it.id))}.forEachIndexed{index,i->
+        w.items.filter{CustomerFeedback.visibleProduct(it,amounts)}.forEachIndexed{index,i->
             if(index>0)HatchDivider()
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 Column(Modifier.weight(1f)){
                     Text(i.name,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.Medium)
                     if(i.unit.isNotBlank())Text(i.unit,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                OutlinedTextField(amounts[i.id].orEmpty(),{change(form.copy(amounts=form.amounts+(i.id to it)))},enabled=!busy,placeholder={Text("0")},label={Text(tr("الكمية","Qty"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.widthIn(min=88.dp,max=112.dp),singleLine=true,isError=issues.containsKey("product:"+i.id))
+                OutlinedTextField(amounts[i.id].orEmpty(),{if(CustomerFeedback.quantityInput(it))change(form.copy(amounts=form.amounts+(i.id to it)))},enabled=!busy,placeholder={Text("0")},label={Text(tr("الكمية","Qty"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.widthIn(min=88.dp,max=112.dp),singleLine=true,isError=issues.containsKey("product:"+i.id))
             }
             issue("product:"+i.id)
+        }
+        HatchDivider()
+        Text(tr("إجمالي الكميات المستخدمة","Total quantities used"),style=MaterialTheme.typography.titleMedium)
+        val entered=amounts.filterValues{it.isNotBlank()}
+        val parsed=entered.mapValues{HatchInputValidation.quantity(it.value)}
+        if(parsed.values.any{it==null}||parsed.keys.any{id->w.items.none{it.kind==CatalogKind.PRODUCT&&it.id==id}}){
+            Text(tr("أكمل الكميات الصحيحة لحساب الإجمالي","Complete valid quantities to calculate the total"),color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }else{
+            val totals=CustomerFeedback.totals(w.items,parsed.mapValues{requireNotNull(it.value)})
+            if(totals.isEmpty())Text("0",style=MaterialTheme.typography.headlineSmall,color=MaterialTheme.colorScheme.primary)
+            else totals.forEach{(unit,total)->
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                    Text(unit.ifBlank{tr("الوحدة غير محددة","Unit unspecified")},style=MaterialTheme.typography.bodySmall)
+                    Text(total.stripTrailingZeros().toPlainString(),style=MaterialTheme.typography.headlineSmall,color=MaterialTheme.colorScheme.primary)
+                }
+            }
         }
         val unavailable=amounts.filter{(id,v)->v.isNotBlank()&&w.items.none{it.id==id&&it.kind==CatalogKind.PRODUCT}}
         unavailable.forEach{(id,v)->
@@ -626,7 +665,7 @@ private fun kindLabel(k:CatalogKind,ar:Boolean)=when(k){
     fun submit(next:Boolean,attach:Boolean=false){
         if(busy)return
         submitted=true
-        val errors=HatchInputValidation.errors(w,old,day,number,customer,birds,method,amounts,ar,hatch)
+        val errors=validation()
         if(errors.isNotEmpty()){attempt++;return}
         try{
             val r=Hatch(form.recordId,LocalDate.parse(day),HatchInputValidation.normalized(number).toInt(),customer,HatchInputValidation.normalized(birds).toLong(),method,amounts.filterValues{it.isNotBlank()}.mapValues{HatchInputValidation.quantity(it.value)!!},notes,hatch)
