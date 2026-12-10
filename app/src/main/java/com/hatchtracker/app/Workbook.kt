@@ -29,7 +29,19 @@ object Workbook {
         require(width<=16384 && s.rows.size<1048576)
         val body=s.rows.mapIndexed{i,row->val n=i+1;"<row r=\"$n\">"+row.mapIndexed{j,v->cell(col(j)+n,v,if(i==0)1 else if(report&&i%2==0)2 else if(report)3 else 0)}.joinToString("")+"</row>"}.joinToString("")
         val total=if(s.totalColumns.isNotEmpty()&&s.rows.size>1){val n=s.rows.size+1
-            "<row r=\"$n\">"+cell("A"+n,"TOTAL",1)+s.totalColumns.sorted().joinToString(""){j->val c=col(j);"<c r=\"$c$n\" s=\"1\"><f>SUM($c"+"2:$c"+s.rows.size+")</f></c>"}+"</row>"
+            "<row r=\"$n\">"+cell("A"+n,"TOTAL",1)+s.totalColumns.sorted().joinToString(""){j->
+                val c=col(j)
+                val cached=s.rows.drop(1).fold(BigDecimal.ZERO){sum,row->
+                    val value=when(val v=row.getOrNull(j)){
+                        is BigDecimal->v
+                        is Int->BigDecimal.valueOf(v.toLong())
+                        is Long->BigDecimal.valueOf(v)
+                        else->BigDecimal.ZERO
+                    }
+                    sum.add(value)
+                }
+                "<c r=\"$c$n\" s=\"1\"><f>SUM($c"+"2:$c"+s.rows.size+")</f><v>"+cached.toPlainString()+"</v></c>"
+            }+"</row>"
         }else ""
         return "<worksheet xmlns=\"$NS\"><sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><cols><col min=\"1\" max=\"$width\" width=\"23\" customWidth=\"1\"/></cols><sheetData>$body$total</sheetData><autoFilter ref=\"A1:${col(width-1)}${s.rows.size.coerceAtLeast(1)}\"/><pageMargins left=\"0.3\" right=\"0.3\" top=\"0.5\" bottom=\"0.5\" header=\"0.2\" footer=\"0.2\"/><pageSetup paperSize=\"9\" orientation=\"landscape\"/></worksheet>"
     }
